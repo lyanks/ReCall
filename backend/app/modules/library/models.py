@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text, delete, select, update
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, delete, select, update
 from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -37,6 +37,10 @@ class Item(Base):
     # exam prep mark: "" (not yet) | "review" (go over it again) | "learned"
     study: Mapped[str] = mapped_column(String(12), default="", server_default="")
     studied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # review reminders (1, 3, 7 days after the "review" mark, see reminders/schedule.py):
+    # how many of those days the user has already gone over it, and how many a reminder was sent for
+    review_done: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    review_sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     status: Mapped[str] = mapped_column(String(20), default="processing")  # processing | ready | failed
     # when the current background job was queued; lets start-up find jobs a restart lost (see IngestionService.recover)
     processing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True,

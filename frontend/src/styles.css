@@ -653,3 +653,20 @@ textarea::placeholder { color: var(--muted); }
 }
 .item-section button.note { margin-top: 0; }
 .item-section button.note span { -webkit-line-clamp: unset; }
+
+/* "Повторити сьогодні" on Home (review reminders) */
+.review-today { margin-top: 24px; border-left: 4px solid var(--mark); }
+.review-head h2 { display: flex; align-items: center; gap: 8px; }
+.review-head p { margin: 4px 0 10px; }
+.review-today ul { list-style: none; margin: 0; padding: 0; }
+.review-today li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.review-title { flex: 1 1 240px; font-weight: 600; text-decoration: none; color: var(--fg); overflow-wrap: anywhere; }
+.review-title:hover { text-decoration: underline; }
+.review-meta { display: inline-flex; align-items: center; gap: 8px; }
+.review-actions { display: inline-flex; gap: 6px; margin-left: auto; }
+
+/* Telegram block in Settings */
+.telegram-block .btn { margin-bottom: 4px; }
+.check-row { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; cursor: pointer; }
+.check-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+.tg-code code { font-size: 22px; font-weight: 700; letter-spacing: .12em; padding: 6px 12px; background: var(--surface-2); border-radius: 8px; user-select: all; }

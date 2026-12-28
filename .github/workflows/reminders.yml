@@ -1,0 +1,26 @@
+name: Review reminders
+# Once a day: ReCall sends Telegram reminders about materials marked "review" (1, 3 and 7 days after the mark).
+# The free Render instance sleeps, so the server cannot wake itself; this job wakes it with one call.
+# Needs the repository secret REMINDERS_SECRET (the same value as REMINDERS_SECRET on Render).
+# GitHub runs scheduled jobs only from the default branch, and may start them a few minutes late.
+on:
+  schedule:
+    - cron: "0 7 * * *"   # 09:00 in Kyiv in winter, 10:00 in summer
+  workflow_dispatch:
+
+env:
+  APP_URL: https://recall-ojro.onrender.com
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Send today's reminders
+        env:
+          SECRET: ${{ secrets.REMINDERS_SECRET }}
+        run: |
+          if [ -z "$SECRET" ]; then echo "::notice::REMINDERS_SECRET is not set, skipping"; exit 0; fi
+          # the first request may only wake the server (~1 min); retries are safe, a reminder goes out once
+          curl -fsS -m 120 --retry 6 --retry-delay 30 --retry-all-errors \
+            -X POST -H "X-Cron-Secret: $SECRET" "$APP_URL/api/reminders/run"

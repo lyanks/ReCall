@@ -1,5 +1,5 @@
 import { accountLabel } from "../auth.js";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.js";
 import { LanguageSwitch, useT } from "../i18n.jsx";
 import { loadPrefs, savePrefs } from "../prefs.js";
@@ -70,6 +70,8 @@ export function Settings({ user, onUserChanged, onSignOut }) {
 
       <ShareFromPhone />
 
+      <TelegramBot />
+
       <div className="card settings-block">
         <h2 className="tight">{t("settings.account")}</h2>
         <p className="muted">{accountLabel(user)}</p>
@@ -95,6 +97,71 @@ function ShareFromPhone() {
           {!installed && canInstall && <button className="primary" onClick={install}>{t("settings.share.install")}</button>}
         </>
       )}
+    </div>
+  );
+}
+
+/** Link a Telegram chat with a one-time code; then links forwarded to the bot are saved (idea №20).
+ *  Hidden while the server has no bot token. */
+function TelegramBot() {
+  const t = useT();
+  const [state, setState] = useState(null); // GET /telegram
+  const [code, setCode] = useState(null); // { code, link, expires_in, until }
+  const [error, setError] = useState("");
+  const load = useCallback(() => api("/telegram").then(setState).catch(() => setState(null)), []);
+  useEffect(() => { load(); }, [load]);
+
+  // while a code is shown, check every few seconds whether the chat has been linked
+  const waiting = code && !state?.linked;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      if (Date.now() > code.until) { setCode(null); return; }
+      load();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [waiting, code, load]);
+  useEffect(() => { if (state?.linked) setCode(null); }, [state?.linked]);
+
+  async function run(fn) {
+    setError("");
+    try { await fn(); } catch (err) { setError(err.message); }
+  }
+  const connect = () => run(async () => {
+    const c = await api("/telegram/code", { method: "POST" });
+    setCode({ ...c, until: Date.now() + c.expires_in * 1000 });
+  });
+  const setReminders = (on) => run(async () => setState(await api("/telegram", { method: "PATCH", body: { reminders: on } })));
+  const unlink = () => run(async () => { await api("/telegram", { method: "DELETE" }); await load(); });
+
+  if (!state?.enabled) return null;
+  return (
+    <div className="card settings-block telegram-block">
+      <h2 className="tight">{t("settings.tg")}</h2>
+      {state.linked ? (
+        <>
+          <p className="ok">{t("settings.tg.linked", { bot: state.bot || "bot" })}</p>
+          <label className="check-row">
+            <input type="checkbox" checked={state.reminders} onChange={(e) => setReminders(e.target.checked)} />
+            {t("settings.tg.reminders")}
+          </label>
+          <button onClick={unlink}>{t("settings.tg.unlink")}</button>
+        </>
+      ) : (
+        <>
+          <p className="muted">{t("settings.tg.intro")}</p>
+          {!code && <button className="primary" onClick={connect}>{t("settings.tg.connect")}</button>}
+          {code && (
+            <>
+              {code.link && <a className="btn primary" href={code.link} target="_blank" rel="noreferrer">{t("settings.tg.open")}</a>}
+              <p className="muted small">{code.link ? t("settings.tg.code", { bot: state.bot }) : t("settings.tg.codeOnly")}</p>
+              <p className="tg-code"><code>{code.code}</code></p>
+              <p className="muted small" role="status">{t("settings.tg.waiting")}</p>
+            </>
+          )}
+        </>
+      )}
+      {error && <p className="error">{error}</p>}
     </div>
   );
 }

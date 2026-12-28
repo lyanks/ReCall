@@ -24,3 +24,17 @@ variable "render_plan" {
   type        = string
   default     = "free"
 }
+
+variable "telegram_bot_token" {
+  description = "Token from @BotFather. Empty = no Telegram bot. Pass it with TF_VAR_telegram_bot_token, never commit it."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "reminders_secret" {
+  description = "Shared with the GitHub secret REMINDERS_SECRET; lets the daily job send review reminders. Empty = off."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
