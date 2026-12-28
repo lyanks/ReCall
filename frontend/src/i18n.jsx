@@ -1,6 +1,7 @@
 // UI translations. The user picks the language (Settings or the sign-in screen); the choice is saved on the device.
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { loadPrefs, savePrefs } from "./prefs.js";
+import { setAuthLanguage } from "./auth.js";
 
 export const LANGUAGES = [["uk", "Українська"], ["en", "English"]];
 const LOCALE = { uk: "uk-UA", en: "en-GB" };
@@ -17,6 +18,21 @@ const STRINGS = {
     "auth.name": "Ім'я",
     "auth.password": "Пароль",
     "auth.newPassword": "Пароль (мін. 8 символів, літери й цифри)",
+    "forgot.link": "Забули пароль?",
+    "forgot.help": "Введи логін або email. Лист прийде на пошту, підтверджену в налаштуваннях.",
+    "forgot.send": "Надіслати",
+    "forgot.sent": "Якщо до акаунта прив’язана підтверджена пошта, ми надіслали туди посилання. Перевір і «Спам».",
+    "forgot.error": "Не вдалося надіслати. Спробуй ще раз.",
+    "email.title": "Пошта для відновлення пароля",
+    "email.why": "Додай email, щоб мати змогу скинути пароль. Ми надішлемо лист із посиланням для підтвердження.",
+    "email.send": "Підтвердити",
+    "email.newPlaceholder": "Нова пошта",
+    "email.confirmed": "Підтверджено: {email}",
+    "email.pending": "Лист надіслано на {email}. Відкрий посилання з нього, а потім увійди знову за логіном.",
+    "email.err.format": "Схоже, в email помилка. Приклад: name@ucu.edu.ua",
+    "email.spam": "Лист приходить за хвилину-дві. Немає? Перевір «Спам» і «Промоакції».",
+    "email.resend": "Надіслати ще раз",
+    "email.resent": "Надіслано ще раз",
     "auth/requires-recent-login": "З міркувань безпеки вийди й увійди знову, а потім повтори.",
     "support.label": "Підтримати · {n} грн",
     "support.title": "25 грн (~0.5$) замість оплати. Усі гроші підуть на благодійність (Monobank-банка)",
@@ -27,7 +43,7 @@ const STRINGS = {
     "auth.err.loginLength": "Логін має бути від 3 до 20 символів.",
     "auth.err.loginChars": "Логін: латинські літери, цифри та . _ -, починається з літери.",
     "auth/login-taken": "Такий логін уже зайнятий. Обери інший.",
-    "auth.noReset": "Пароль не можна відновити поштою, тож збережи його.",
+    "auth.noReset": "Щоб мати змогу відновити пароль, після реєстрації додай пошту в налаштуваннях.",
     "auth.err.pwShort": "Пароль має містити щонайменше 8 символів.",
     "auth.err.pwMix": "Додай у пароль і літери, і цифри.",
     "auth.err.pwCommon": "Цей пароль надто поширений, його легко вгадати. Обери інший.",
@@ -212,6 +228,21 @@ const STRINGS = {
     "auth.name": "Name",
     "auth.password": "Password",
     "auth.newPassword": "Password (min. 8 characters, letters and digits)",
+    "forgot.link": "Forgot password?",
+    "forgot.help": "Enter your login or email. The link goes to the email you confirmed in Settings.",
+    "forgot.send": "Send",
+    "forgot.sent": "If the account has a confirmed email, we sent a link there. Check your spam folder too.",
+    "forgot.error": "Could not send it. Try again.",
+    "email.title": "Email for password reset",
+    "email.why": "Add an email so you can reset your password. We will send a link to confirm it.",
+    "email.send": "Confirm",
+    "email.newPlaceholder": "New email",
+    "email.confirmed": "Confirmed: {email}",
+    "email.pending": "We sent a link to {email}. Open it, then sign in again with your login.",
+    "email.err.format": "This email looks wrong. Example: name@ucu.edu.ua",
+    "email.spam": "The email arrives within a minute or two. Not there? Check Spam and Promotions.",
+    "email.resend": "Send again",
+    "email.resent": "Sent again",
     "auth/requires-recent-login": "For security, sign out and back in, then try again.",
     "support.label": "Support · {n} UAH",
     "support.title": "25 UAH (~$0.5) instead of a payment. All money goes to charity (Monobank jar)",
@@ -222,7 +253,7 @@ const STRINGS = {
     "auth.err.loginLength": "The login must be 3 to 20 characters.",
     "auth.err.loginChars": "Login: Latin letters, digits and . _ -, starting with a letter.",
     "auth/login-taken": "This login is taken. Pick another one.",
-    "auth.noReset": "The password can't be reset by email, so keep it safe.",
+    "auth.noReset": "To be able to reset your password, add an email in Settings after you sign up.",
     "auth.err.pwShort": "The password needs at least 8 characters.",
     "auth.err.pwMix": "Use both letters and digits in the password.",
     "auth.err.pwCommon": "This password is too common and easy to guess. Pick another one.",
@@ -446,7 +477,7 @@ const I18n = createContext({ t: makeT("uk"), lang: "uk", setLang: () => {} });
 
 export function I18nProvider({ children }) {
   const [lang, setLangState] = useState(detectLanguage);
-  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  useEffect(() => { document.documentElement.lang = lang; setAuthLanguage(lang); }, [lang]);
   const value = useMemo(() => ({
     lang,
     t: makeT(lang),
