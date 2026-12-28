@@ -36,3 +36,16 @@ STATIC_DIR = Path(os.getenv("STATIC_DIR", Path(__file__).resolve().parents[2] / 
 # Claude API for summaries and search by meaning. Without a key the app works as before (keyword search).
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 AI_MODEL = os.getenv("AI_MODEL", "claude-haiku-5-5")
+
+# Telegram bot (idea №20). Without a token the bot is off and the rest of the app works as before.
+# The token goes only into the host's settings (Render -> Environment), never into the repository.
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+# Public address of the site: links in bot messages and the webhook Telegram calls. Render sets RENDER_EXTERNAL_URL.
+PUBLIC_URL = (os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+
+# Review reminders (idea №19): a scheduled GitHub Actions job calls POST /api/reminders/run with this secret
+# (the free Render instance sleeps, so the server cannot wake itself up). Empty = the endpoint is off.
+REMINDERS_SECRET = os.getenv("REMINDERS_SECRET", "").strip()
+# "1, 3 and 7 days" are counted in calendar days of this time zone, so a mark made late in the evening
+# is reminded about the next morning, not two mornings later.
+REMINDER_TZ = os.getenv("REMINDER_TZ", "Europe/Kyiv")

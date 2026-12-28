@@ -11,7 +11,7 @@ from ..analytics.service import log_event
 from ..identity.api import current_user
 from ..identity.models import User
 from ..search.ports import SearchDoc
-from .links import link_key
+from .service import find_duplicate, new_link_item
 from .models import (ALIVE, SOCIAL, UNDO_WINDOW, Item, content_unknown, expire_stuck, is_upload, mark_processing,
                      purge_deleted)
 
@@ -86,15 +86,6 @@ def to_out(item: Item, snippet: str | None = None) -> ItemOut:
                    created_at=item.created_at)
 
 
-def find_duplicate(db: Session, owner_id: int, url: str) -> Item | None:
-    """The user's material with the same link (see link_key), newest first. Uploads never count."""
-    key = link_key(url)
-    rows = db.execute(select(Item.id, Item.url).where(Item.owner_id == owner_id, ALIVE)
-                      .order_by(Item.created_at.desc(), Item.id.desc())).all()
-    found = next((item_id for item_id, u in rows if link_key(u) == key), None)
-    return db.get(Item, found) if found else None
-
-
 @router.post("", response_model=ItemOut, status_code=status.HTTP_202_ACCEPTED,
              responses={409: {"description": "The library already has this link (detail.item is that material)"}})
 def add_item(body: ItemCreate, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -106,9 +97,7 @@ def add_item(body: ItemCreate, request: Request, user: User = Depends(current_us
         raise HTTPException(status.HTTP_409_CONFLICT, {"code": "duplicate", "message": "This link is already saved.",
                                                        "item": to_out(dup).model_dump(mode="json")})
     topic = (body.topic or "").strip()
-    item = Item(owner_id=user.id, url=url, source_type=ingestion.detect_type(url), title=url, topic=topic or "Unsorted")
-    db.add(item)
-    log_event(db, user.id, "add_item")
+    item = new_link_item(db, user.id, url, ingestion, topic)
     db.commit()
     # a topic the user chose while adding wins over the automatic one
     request.app.state.tasks.enqueue(ingestion.process, item.id, bool(topic))
@@ -157,7 +146,7 @@ class TopicRef(BaseModel):
 def reset_study(body: TopicRef, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Start the topic's exam prep over: clears every "learned" / "review" mark in it."""
     db.execute(update(Item).where(Item.owner_id == user.id, Item.topic == body.name)
-               .values(study="", studied_at=None))
+               .values(study="", studied_at=None, review_done=0, review_sent=0))
     db.commit()
 
 
@@ -281,6 +270,7 @@ def update_item(item_id: int, body: ItemUpdate, request: Request, user: User = D
     if body.study is not None:
         item.study = "" if body.study == "new" else body.study
         item.studied_at = None if body.study == "new" else datetime.now(timezone.utc)
+        item.review_done = item.review_sent = 0  # a new mark starts the 1-3-7 day reminders over
     db.commit()
     return to_out(item)
 
