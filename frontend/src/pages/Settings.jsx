@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api } from "../api.js";
 import { LanguageSwitch, useT } from "../i18n.jsx";
 import { loadPrefs, savePrefs } from "../prefs.js";
+import { isInstalled, isIOS, useInstall } from "../share.js";
 
 export function Settings({ user, onUserChanged, onSignOut }) {
   const t = useT();
@@ -67,6 +68,7 @@ export function Settings({ user, onUserChanged, onSignOut }) {
         </label>
       </div>
 
+      <ShareFromPhone />
 
       <div className="card settings-block">
         <h2 className="tight">{t("settings.account")}</h2>
@@ -74,6 +76,26 @@ export function Settings({ user, onUserChanged, onSignOut }) {
         <button onClick={onSignOut}>{t("settings.signout")}</button>
       </div>
     </>
+  );
+}
+
+/** How to save links from other apps: install ReCall, then pick it in the phone's Share menu (Android). */
+function ShareFromPhone() {
+  const t = useT();
+  const { canInstall, install } = useInstall();
+  const installed = isInstalled();
+  return (
+    <div className="card settings-block">
+      <h2 className="tight">{t("settings.share")}</h2>
+      {isIOS() ? (
+        <p className="muted">{t("settings.share.ios")}</p>
+      ) : (
+        <>
+          <p className="muted">{t(installed ? "settings.share.installed" : "settings.share.android")}</p>
+          {!installed && canInstall && <button className="primary" onClick={install}>{t("settings.share.install")}</button>}
+        </>
+      )}
+    </div>
   );
 }
 

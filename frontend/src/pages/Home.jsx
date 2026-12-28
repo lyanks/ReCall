@@ -7,6 +7,7 @@ import { TopicDialog } from "../components/TopicDialog.jsx";
 import { useT } from "../i18n.jsx";
 import { loadPrefs } from "../prefs.js";
 import { go } from "../router.js";
+import { takeShare } from "../share.js";
 import { useItems } from "../useItems.js";
 
 const SUPPORTED = ["youtube", "tiktok", "instagram", "web", "pdf", "doc", "image"];
@@ -202,10 +203,32 @@ export function Home({ user }) {
   const clearAsk = useCallback(() => setAskTags(null), []);
   const onAdded = useCallback((item) => { setPending(item.id); reload(); }, [reload]);
 
+  // a link shared from another app (phone's Share menu): save it right away with an automatic topic
+  const [shared, setShared] = useState(null); // { state: "saving" | "saved" | "error" | "nolink", msg }
+  const onAddedRef = useRef(onAdded);
+  onAddedRef.current = onAdded;
+  useEffect(() => {
+    const s = takeShare();
+    if (!s) return;
+    if (!s.url) return setShared({ state: "nolink" });
+    setShared({ state: "saving" });
+    api("/items", { method: "POST", body: { url: s.url, topic: null } })
+      .then((item) => { setShared({ state: "saved" }); onAddedRef.current(item); })
+      .catch((err) => setShared({ state: "error", msg: err.message }));
+  }, []);
+
   return (
     <>
       <h1 className="page-title">{t("home.hello")}{user.name ? <>, <span className="mark">{user.name}</span></> : ""}!</h1>
       <p className="page-sub">{t("tagline")}</p>
+      {shared && (
+        <p className={`card share-note ${shared.state}`} role="status">
+          <span>{t(`share.${shared.state}`)}{shared.msg ? `: ${shared.msg}` : ""}</span>
+          {shared.state !== "saving" && (
+            <button type="button" className="icon-btn" aria-label={t("share.close")} onClick={() => setShared(null)}>×</button>
+          )}
+        </p>
+      )}
       <AddLink onAdded={onAdded} />
       <SearchBar key={q ? "s" : "h"} onSearch={setQ} placeholder={t("home.searchPlaceholder")} />
       {q ? (
