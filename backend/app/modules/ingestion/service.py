@@ -10,7 +10,7 @@ from ..ai.adapters import NoLLM
 from ..ai.ports import LLMClient
 from ..files import extract as file_formats
 from ..files.ports import FileStore
-from ..library.models import Item, content_unknown, is_upload
+from ..library.models import Item, content_unknown, expire_stuck, is_upload
 from .ports import ContentExtractor, Extracted, TopicClassifier
 
 log = logging.getLogger(__name__)
@@ -54,7 +54,7 @@ class IngestionService:
                     item.topic = self.classifier.classify(ex.title, ex.text)
             except Exception:
                 log.exception("ingestion failed for item %s", item_id)
-                item.status = "failed"
+                item.status, item.processing_since = "failed", None
                 db.commit()
                 return
             if is_upload(item) and not item.text:
@@ -62,10 +62,10 @@ class IngestionService:
                 # (otherwise the UI would ask for key phrases a moment before the summary arrives)
                 db.commit()
                 self._digest(db, item, may_set_topic=not keep_topic)
-                item.status = "ready"
+                item.status, item.processing_since = "ready", None
                 db.commit()
                 return
-            item.status = "ready"
+            item.status, item.processing_since = "ready", None
             db.commit()
             self._digest(db, item, may_set_topic=not keep_topic)
         finally:
@@ -107,6 +107,24 @@ class IngestionService:
         if may_set_topic and item.topic == UNSORTED and d.topic:
             item.topic = d.topic
         db.commit()
+
+    def recover(self) -> list[tuple[int, bool]]:
+        """Jobs run in-process, so a restart (deploy, Render sleep, crash) loses the queued ones and their items
+        would stay "processing" forever. Runs at start-up: items stuck too long become "failed" (also stops a
+        file that crashes the server from being retried in a loop); the rest are returned to be queued again
+        as (item id, keep_topic). A topic other than Unsorted was chosen by the user or already assigned: keep it."""
+        db: Session = self.session_factory()
+        try:
+            expire_stuck(db)
+            db.commit()
+            rows = db.execute(select(Item.id, Item.topic).where(Item.status == "processing")
+                              .order_by(Item.id)).all()
+            return [(item_id, topic != UNSORTED) for item_id, topic in rows]
+        except Exception:
+            log.exception("could not look for lost jobs")
+            return []
+        finally:
+            db.close()
 
     def backfill(self, limit: int = 300) -> None:
         """Digest items that have none yet (saved before the key, or cleared to regenerate). Runs at start-up."""

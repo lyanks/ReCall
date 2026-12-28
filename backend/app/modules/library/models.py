@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text, update
 from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -31,7 +31,31 @@ class Item(Base):
     # the user's own key phrases (e.g. for a TikTok whose content we could not read)
     tags: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     status: Mapped[str] = mapped_column(String(20), default="processing")  # processing | ready | failed
+    # when the current background job was queued; lets start-up find jobs a restart lost (see IngestionService.recover)
+    processing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True,
+                                                              default=lambda: datetime.now(timezone.utc))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+# A job takes seconds (the slowest path, the AI with its retries, stays under ~4 min). An item still
+# "processing" after this lost its job (a restart, a crash) and shows as failed instead of spinning forever.
+STUCK_AFTER = timedelta(minutes=10)
+
+
+def expire_stuck(db, owner_id: int | None = None) -> int:
+    """Mark items whose job has run longer than STUCK_AFTER as failed. Returns how many."""
+    cutoff = datetime.now(timezone.utc) - STUCK_AFTER
+    stmt = (update(Item).where(Item.status == "processing", Item.processing_since < cutoff)
+            .values(status="failed", processing_since=None))
+    if owner_id is not None:
+        stmt = stmt.where(Item.owner_id == owner_id)
+    return db.execute(stmt).rowcount or 0
+
+
+def mark_processing(item: "Item") -> None:
+    """Queue the item for (another) background pass."""
+    item.status = "processing"
+    item.processing_since = datetime.now(timezone.utc)
 
 
 SOCIAL = {"tiktok", "instagram"}

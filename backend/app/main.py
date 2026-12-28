@@ -23,7 +23,7 @@ from .platform.tasks import InlineTaskQueue, ThreadTaskQueue
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="ReCall API", version="0.8.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app = FastAPI(title="ReCall API", version="0.8.1", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
     # ---- wire adapters to ports ----
     app.state.auth = (DevAuthVerifier() if config.AUTH_PROVIDER == "dev"
@@ -35,6 +35,9 @@ def create_app() -> FastAPI:
     app.state.search = SemanticSearch(app.state.llm, fallback=KeywordRanker())
     app.state.ingestion = IngestionService(DEFAULT_EXTRACTORS, KeywordTopicClassifier(), SessionLocal, app.state.llm,
                                            files=PostgresFileStore(SessionLocal))
+    # items whose job a restart lost (before backfill, so they come first)
+    for item_id, keep_topic in app.state.ingestion.recover():
+        app.state.tasks.enqueue(app.state.ingestion.process, item_id, keep_topic)
     if app.state.llm.enabled:
         # summaries for items saved before the key was added
         app.state.tasks.enqueue(app.state.ingestion.backfill)

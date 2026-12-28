@@ -18,7 +18,7 @@ function Thumb({ item }) {
   );
 }
 
-function ItemCard({ item, showTopic, onEdit, onTags, onDelete }) {
+function ItemCard({ item, showTopic, onEdit, onTags, onDelete, onRetry }) {
   const t = useT();
   // AI key topics: English ones in the English interface when we have them
   const keyTopics = (t.lang === "en" && item.key_topics_en?.length ? item.key_topics_en : item.key_topics) || [];
@@ -34,6 +34,9 @@ function ItemCard({ item, showTopic, onEdit, onTags, onDelete }) {
           <span>{t.source(item.source_type)}{item.created_at && ` · ${t.ago(item.created_at)}`}</span>
           {item.status === "processing" && <span className="status processing">{t("item.processing")}</span>}
           {item.status === "failed" && !item.tags?.length && <span className="error status">{t("item.failed")}</span>}
+          {item.status === "failed" && (
+            <button className="retry" onClick={() => onRetry(item)}>{t("item.retry")}</button>
+          )}
         </div>
         {summary
           ? <p className="snippet summary" title={t("item.aiSummary")}>{summary}</p>
@@ -91,6 +94,11 @@ export function ItemList({ items, groupByTopic, onChanged, askTagsFor, onAsked }
     onChanged();
   }
 
+  async function retry(item) {
+    await api(`/items/${item.id}/refresh`, { method: "POST" });
+    onChanged();
+  }
+
   async function confirmDelete() {
     await api(`/items/${deleting.id}`, { method: "DELETE" });
     setDeleting(null);
@@ -98,7 +106,7 @@ export function ItemList({ items, groupByTopic, onChanged, askTagsFor, onAsked }
   }
 
   const card = (i) => (
-    <ItemCard key={i.id} item={i} showTopic={!groupByTopic} onEdit={setEditing} onDelete={setDeleting}
+    <ItemCard key={i.id} item={i} showTopic={!groupByTopic} onEdit={setEditing} onDelete={setDeleting} onRetry={retry}
       onTags={(item, prompt) => setTagging({ item, prompt })} />
   );
 
