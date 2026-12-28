@@ -11,7 +11,7 @@ from ..analytics.service import log_event
 from ..identity.api import current_user
 from ..identity.models import User
 from ..search.ports import SearchDoc
-from .models import SOCIAL, Item, content_unknown, is_upload
+from .models import SOCIAL, Item, content_unknown, expire_stuck, is_upload, mark_processing
 
 router = APIRouter(prefix="/items", tags=["library"])
 
@@ -116,6 +116,8 @@ def list_items(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    if expire_stuck(db, user.id):
+        db.commit()
     stmt = select(Item).where(Item.owner_id == user.id)
     if topic:
         stmt = stmt.where(Item.topic == topic)
@@ -149,7 +151,7 @@ def get_item(item_id: int, user: User = Depends(current_user), db: Session = Dep
 def refresh_item(item_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Fetch the source again (e.g. after the extractor got better)."""
     item = _own(item_id, user, db)
-    item.status = "processing"
+    mark_processing(item)
     db.commit()
     request.app.state.tasks.enqueue(request.app.state.ingestion.process, item.id, True)
     return to_out(item)
@@ -166,7 +168,7 @@ def update_item(item_id: int, body: ItemUpdate, request: Request, user: User = D
         if title:
             item.title = title
         else:  # back to the source's own title
-            item.status = "processing"
+            mark_processing(item)
             db.commit()
             request.app.state.tasks.enqueue(request.app.state.ingestion.process, item.id, True)
     if body.tags is not None:

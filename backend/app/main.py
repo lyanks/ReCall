@@ -35,6 +35,9 @@ def create_app() -> FastAPI:
     app.state.search = SemanticSearch(app.state.llm, fallback=KeywordRanker())
     app.state.ingestion = IngestionService(DEFAULT_EXTRACTORS, KeywordTopicClassifier(), SessionLocal, app.state.llm,
                                            files=PostgresFileStore(SessionLocal))
+    # items whose job a restart lost (before backfill, so they come first)
+    for item_id, keep_topic in app.state.ingestion.recover():
+        app.state.tasks.enqueue(app.state.ingestion.process, item_id, keep_topic)
     if app.state.llm.enabled:
         # summaries for items saved before the key was added
         app.state.tasks.enqueue(app.state.ingestion.backfill)

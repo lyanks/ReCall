@@ -224,3 +224,45 @@ def test_token_with_new_email_updates_profile_and_keeps_login():
         user = get_or_create_user(db, Principal(uid=f"dev|olena.k@{LOGIN_DOMAIN}", email="olena@ucu.edu.ua"))
         assert (user.email, user.login, user.pending_email) == ("olena@ucu.edu.ua", "olena.k", "")
         assert db.query(User).filter(User.login == "olena.k").count() == 1
+
+
+def _stuck(email, minutes_ago, topic="Unsorted"):
+    """An item left "processing" by a job that a restart lost."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.db import SessionLocal
+    from app.modules.library.models import Item
+
+    me = client.get("/api/me", headers=h(email)).json()
+    with SessionLocal() as db:
+        item = Item(owner_id=me["id"], url=f"https://example.com/{email}/{minutes_ago}", source_type="web",
+                    title="", topic=topic, status="processing",
+                    processing_since=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago))
+        db.add(item)
+        db.commit()
+        return item.id
+
+
+def test_startup_requeues_lost_jobs_and_keeps_chosen_topic():
+    fresh = _stuck("lost@ucu.edu.ua", 1, topic="Алгоритми")
+    unsorted = _stuck("lost@ucu.edu.ua", 2)
+    old = _stuck("lost@ucu.edu.ua", 60)
+    jobs = app.state.ingestion.recover()
+    assert (fresh, True) in jobs and (unsorted, False) in jobs
+    assert all(item_id != old for item_id, _ in jobs)  # too old: given up, not retried in a loop
+    for item_id, keep_topic in jobs:
+        app.state.ingestion.process(item_id, keep_topic)
+    items = {i["id"]: i for i in client.get("/api/items", headers=h("lost@ucu.edu.ua")).json()}
+    assert items[fresh]["status"] == "ready" and items[fresh]["topic"] == "Алгоритми"
+    assert items[unsorted]["status"] == "ready"
+    assert items[old]["status"] == "failed"
+
+
+def test_item_stuck_too_long_shows_as_failed_and_refresh_retries():
+    stuck = _stuck("stuck@ucu.edu.ua", 11)
+    recent = _stuck("stuck@ucu.edu.ua", 3)
+    items = {i["id"]: i for i in client.get("/api/items", headers=h("stuck@ucu.edu.ua")).json()}
+    assert items[stuck]["status"] == "failed"
+    assert items[recent]["status"] == "processing"  # its job may still be running
+    assert client.post(f"/api/items/{stuck}/refresh", headers=h("stuck@ucu.edu.ua")).status_code == 202
+    assert client.get(f"/api/items/{stuck}", headers=h("stuck@ucu.edu.ua")).json()["status"] == "ready"
