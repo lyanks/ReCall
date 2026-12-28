@@ -28,15 +28,30 @@ export function useItems({ q = "", limit, topic } = {}) {
 
   useEffect(() => { setItems(null); poll.current = null; load(); }, [load]);
 
+  // While search results wait for a card to finish, ask only for the cards' state. Running the search again
+  // would cost an AI call each time; the plain list costs none. Results keep their order, cards are updated in place.
+  const refreshCards = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (topic) params.set("topic", topic);
+    try {
+      const fresh = await api(`/items${params.size ? `?${params}` : ""}`);
+      const byId = new Map(fresh.map((i) => [i.id, i]));
+      setItems((prev) => prev && prev.filter((i) => byId.has(i.id)).map((i) => ({ ...byId.get(i.id), snippet: i.snippet })));
+      setError("");
+    } catch (err) {
+      setError(err.message);
+    }
+  }, [topic]);
+
   const processing = items?.some((i) => i.status === "processing");
   useEffect(() => {
     if (!processing) { poll.current = null; return; }
     const p = (poll.current ??= { started: Date.now(), delay: FIRST_DELAY });
     if (Date.now() - p.started > GIVE_UP_AFTER) return;
-    const t = setTimeout(load, p.delay);
+    const t = setTimeout(q ? refreshCards : load, p.delay);
     p.delay = Math.min(p.delay * 1.5, MAX_DELAY);
     return () => clearTimeout(t);
-  }, [items, processing, load]);
+  }, [items, processing, load, q, refreshCards]);
 
   // after the user adds or changes something, check quickly again
   const reload = useCallback(() => { poll.current = null; return load(); }, [load]);

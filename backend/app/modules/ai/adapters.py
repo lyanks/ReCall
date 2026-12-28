@@ -96,6 +96,10 @@ class ClaudeClient:
             messages=[{"role": "user", "content": user}],
             output_format=schema,
         )
+        usage = response.usage
+        log.info("claude %s: input %s, cache read %s, cache write %s, output %s", schema.__name__,
+                 usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens,
+                 usage.output_tokens)
         if response.stop_reason == "refusal":
             raise RuntimeError(f"model declined: {getattr(response.stop_details, 'category', None)}")
         if response.parsed_output is None:
@@ -129,7 +133,14 @@ class ClaudeClient:
                         "keywords": c.keywords}, ensure_ascii=False)
             for c in cards
         )
-        user = f"<library>\n{library}\n</library>\n\nQuery: {query}"
+        # Prompt caching: the library comes first and stays the same between a student's searches, only the query
+        # changes. The marker after the library lets Claude reuse that prefix for 5 minutes at a tenth of the input
+        # price. Below the model's minimum (512 tokens on Claude Haiku 5.5, i.e. a library of a few cards) the
+        # API simply does not cache, with no error and no extra cost.
+        user = [
+            {"type": "text", "text": f"<library>\n{library}\n</library>", "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": f"Query: {query}"},
+        ]
         out: _PickOut = self._ask(PICK_SYSTEM, user, _PickOut, max_tokens=2000, timeout=20.0)
         known = {c.id for c in cards}
         seen: set[int] = set()

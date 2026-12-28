@@ -28,6 +28,8 @@ class Item(Base):
     key_topics: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     key_topics_en: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     keywords: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # the last AI digest failed at this time (API down, a refusal); start-up backfill waits a day before trying again
+    digest_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # the user's own key phrases (e.g. for a TikTok whose content we could not read)
     tags: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     # the user's own free-text note ("важливе на 12-й хвилині", "було на екзамені"); searchable like tags
