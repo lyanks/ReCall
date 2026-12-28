@@ -526,3 +526,9 @@ h2.tight { margin: 0 0 14px; font-size: 16px; }
 /* ---------- logo ---------- */
 .brand { display: inline-flex; align-items: center; gap: .32em; }
 .brand-logo { width: 1.3em; height: 1.3em; flex: none; border-radius: 28%; }
+
+/* link saved from the phone's Share menu */
+.share-note { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin: 0 0 14px; padding: 12px 16px; }
+.share-note.saved { border-color: var(--ok); }
+.share-note.error, .share-note.nolink { border-color: var(--danger); }
+.share-note .icon-btn { background: none; border: 0; font-size: 20px; line-height: 1; padding: 2px 6px; cursor: pointer; color: inherit; }
