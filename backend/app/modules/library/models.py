@@ -30,6 +30,11 @@ class Item(Base):
     keywords: Mapped[str] = mapped_column(Text, default="", server_default="")
     # the user's own key phrases (e.g. for a TikTok whose content we could not read)
     tags: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    # the user's own free-text note ("важливе на 12-й хвилині", "було на екзамені"); searchable like tags
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # exam prep mark: "" (not yet) | "review" (go over it again) | "learned"
+    study: Mapped[str] = mapped_column(String(12), default="", server_default="")
+    studied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="processing")  # processing | ready | failed
     # when the current background job was queued; lets start-up find jobs a restart lost (see IngestionService.recover)
     processing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True,

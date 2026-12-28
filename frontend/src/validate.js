@@ -42,3 +42,6 @@ export function passwordStrength(password, login = "") {
   if (/[^\p{L}\d]/u.test(password)) score++;
   return score >= 2 ? 3 : 2;
 }
+
+// the longest note on a material (the server allows the same)
+export const NOTE_MAX = 2000;

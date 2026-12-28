@@ -12,6 +12,7 @@ class SearchDoc:
     summary: str = ""  # AI summary, if any
     keywords: str = ""  # AI keywords in both languages, if any
     tags: str = ""  # the user's own key phrases
+    note: str = ""  # the user's own note
 
 
 @dataclass

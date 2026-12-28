@@ -44,3 +44,10 @@ def test_title_beats_body_and_snippet_points_at_match():
 
 def test_unrelated_query_returns_nothing():
     assert ids("quantum chemistry") == []
+
+
+def test_note_counts_in_search():
+    from app.modules.search.ranker import KeywordRanker
+    docs = [SearchDoc(1, "Lecture 7", "DB", "https://example.com/7", "indexes and joins", note="було на екзамені"),
+            SearchDoc(2, "Lecture 8", "DB", "https://example.com/8", "transactions")]
+    assert [h.id for h in KeywordRanker().search("екзамен", docs)] == [1]

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useT } from "../i18n.jsx";
 import { Dialog } from "./Dialog.jsx";
+import { NOTE_MAX } from "../validate.js";
 
 /** Edit a material's title and the user's own key phrases.
  *  `prompt` = we could not read the content (TikTok/Instagram), so we ask for them right after adding. */
@@ -10,6 +11,7 @@ export function EditItemDialog({ item, prompt, onSave, onCancel }) {
   const [title, setTitle] = useState(initialTitle);
   const [tags, setTags] = useState(item.tags || []);
   const [draft, setDraft] = useState("");
+  const [note, setNote] = useState(item.note || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -30,6 +32,7 @@ export function EditItemDialog({ item, prompt, onSave, onCancel }) {
     const body = { tags: addDraft().slice(0, 15) };
     const newTitle = title.trim();
     if (newTitle !== initialTitle) body.title = newTitle; // empty = back to the source's title
+    if (note !== (item.note || "")) body.note = note;
     try { await onSave(body); } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -61,6 +64,11 @@ export function EditItemDialog({ item, prompt, onSave, onCancel }) {
           </div>
           <span className="muted small">{t("tags.hint")}</span>
         </div>
+        <label className="field-label">
+          {t("note.title")}
+          <textarea value={note} maxLength={NOTE_MAX} rows={3} placeholder={t("note.placeholder")}
+            onChange={(e) => setNote(e.target.value)} />
+        </label>
         {error && <p className="error">{error}</p>}
         <div className="dialog-actions">
           <button type="button" onClick={onCancel}>{prompt ? t("tags.skip") : t("common.cancel")}</button>
