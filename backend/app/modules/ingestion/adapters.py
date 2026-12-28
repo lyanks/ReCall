@@ -1,10 +1,11 @@
 import logging
 import re
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
+from . import fetch
 from .ports import Extracted
 
 log = logging.getLogger(__name__)
@@ -71,8 +72,22 @@ class PdfLinkExtractor:
         return urlparse(url).path.lower().endswith(".pdf")
 
     def extract(self, url: str) -> Extracted:
-        # Next step: download to object storage and extract text with pypdf in the worker.
-        return Extracted(url.rsplit("/", 1)[-1], "")
+        """Download the PDF and read it like an uploaded one (same size and page limits). If the link is not
+        a readable PDF (too big, a login page, a scan, an address inside our network) keep the card with the
+        file name: the user can still open the link and add key phrases."""
+        from ..files import extract as file_formats
+
+        name = unquote(urlparse(url).path.rsplit("/", 1)[-1]) or "document.pdf"
+        if not name.lower().endswith(".pdf"):
+            name += ".pdf"
+        fallback = Extracted(file_formats.title_from(name), "")
+        try:
+            _, data, _ = fetch.download(url, file_formats.MAX_FILE_MB * 1024 * 1024, headers=UA)
+            file_formats.check(name, data)  # rejects an HTML page or anything else that is not a PDF
+            return file_formats.extract(name, data)
+        except (fetch.FetchError, file_formats.UnsupportedFile, httpx.HTTPError, ValueError) as e:
+            log.info("pdf link not read (%s): %s", type(e).__name__, e)
+            return fallback
 
 
 def _host(url: str) -> str:
