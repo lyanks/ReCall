@@ -2,6 +2,7 @@
 Runs as a background job."""
 
 import logging
+from typing import Any, Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -10,7 +11,7 @@ from ..ai.adapters import NoLLM
 from ..ai.ports import LLMClient
 from ..files import extract as file_formats
 from ..files.ports import FileStore
-from ..library.models import Item, content_unknown, is_upload
+from ..library.models import Item, content_unknown, is_upload, start_processing
 from .ports import ContentExtractor, Extracted, TopicClassifier
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,50 @@ class IngestionService:
         return next(e for e in self.extractors if e.supports(url))
 
     def process(self, item_id: int, keep_topic: bool = False) -> None:
+        try:
+            self._process(item_id, keep_topic)
+        except Exception:
+            # anything the steps below do not handle themselves (a database error, a bug):
+            # never leave the card "processing"
+            log.exception("processing crashed for item %s", item_id)
+            self._mark_failed(item_id)
+
+    def _mark_failed(self, item_id: int) -> None:
+        db: Session = self.session_factory()
+        try:
+            item = db.get(Item, item_id)
+            if item is not None and item.status == "processing":
+                item.status = "failed"
+                db.commit()
+        except Exception:
+            log.exception("could not mark item %s as failed", item_id)
+        finally:
+            db.close()
+
+    def recover(self, enqueue: Callable[..., Any], limit: int = 500) -> int:
+        """Runs at start-up. Background jobs live in memory, so a restart (a redeploy, or Render waking up)
+        drops the ones that had not finished, and their cards would say "processing" forever.
+        Nothing is running yet when this runs, so every "processing" item lost its job: start it again."""
+        db: Session = self.session_factory()
+        try:
+            items = db.scalars(select(Item).where(Item.status == "processing").order_by(Item.id).limit(limit)).all()
+            for item in items:
+                start_processing(item)  # a fresh timeout for the new try
+            db.commit()
+            # a topic other than Unsorted was chosen by the user or already set: keep it
+            jobs = [(item.id, item.topic != UNSORTED) for item in items]
+        except Exception:
+            log.exception("start-up recovery of processing items failed")
+            return 0
+        finally:
+            db.close()
+        for item_id, keep_topic in jobs:
+            enqueue(self.process, item_id, keep_topic)
+        if jobs:
+            log.info("restarted %d item(s) left processing by the last run", len(jobs))
+        return len(jobs)
+
+    def _process(self, item_id: int, keep_topic: bool) -> None:
         db: Session = self.session_factory()
         try:
             item = db.get(Item, item_id)

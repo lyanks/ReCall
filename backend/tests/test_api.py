@@ -224,3 +224,54 @@ def test_token_with_new_email_updates_profile_and_keeps_login():
         user = get_or_create_user(db, Principal(uid=f"dev|olena.k@{LOGIN_DOMAIN}", email="olena@ucu.edu.ua"))
         assert (user.email, user.login, user.pending_email) == ("olena@ucu.edu.ua", "olena.k", "")
         assert db.query(User).filter(User.login == "olena.k").count() == 1
+
+
+# ---- cards stuck in "processing" (a job lost on a restart, or one that hung) ----
+
+def _set(item_id, **fields):
+    from app.db import SessionLocal
+    from app.modules.library.models import Item
+    with SessionLocal() as db:
+        item = db.get(Item, item_id)
+        for k, v in fields.items():
+            setattr(item, k, v)
+        db.commit()
+
+
+def test_startup_restarts_items_left_processing():
+    from app.platform.tasks import InlineTaskQueue
+    u = h("restart@ucu.edu.ua")
+    a = client.post("/api/items", json={"url": "https://example.com/lost"}, headers=u).json()
+    b = client.post("/api/items", json={"url": "https://example.com/lost-2", "topic": "Mine"}, headers=u).json()
+    # the server stopped before these jobs ran: the database still says "processing"
+    _set(a["id"], status="processing", topic="Unsorted", text="")
+    _set(b["id"], status="processing")
+    assert app.state.ingestion.recover(InlineTaskQueue().enqueue) >= 2
+    a2 = client.get(f"/api/items/{a['id']}", headers=u).json()
+    b2 = client.get(f"/api/items/{b['id']}", headers=u).json()
+    assert a2["status"] == "ready" and a2["topic"] == "Algorithms" and "pizza" in a2["snippet"]
+    assert b2["status"] == "ready" and b2["topic"] == "Mine"  # the topic she chose is kept
+
+
+def test_processing_too_long_shows_as_failed():
+    from datetime import datetime, timedelta, timezone
+    u = h("timeout@ucu.edu.ua")
+    old = client.post("/api/items", json={"url": "https://example.com/hung"}, headers=u).json()
+    fresh = client.post("/api/items", json={"url": "https://example.com/working"}, headers=u).json()
+    now = datetime.now(timezone.utc)
+    _set(old["id"], status="processing", processing_since=now - timedelta(minutes=11))
+    _set(fresh["id"], status="processing", processing_since=now - timedelta(minutes=2))
+    listed = {i["id"]: i["status"] for i in client.get("/api/items", headers=u).json()}
+    assert listed == {old["id"]: "failed", fresh["id"]: "processing"}
+    assert client.get(f"/api/items/{old['id']}", headers=u).json()["status"] == "failed"
+    # trying again starts a new clock and can still succeed
+    assert client.post(f"/api/items/{old['id']}/refresh", headers=u).status_code == 202
+    assert client.get(f"/api/items/{old['id']}", headers=u).json()["status"] == "ready"
+
+
+def test_unexpected_error_in_a_job_marks_the_item_failed(monkeypatch):
+    def crash(item_id, keep_topic):
+        raise RuntimeError("database went away")
+    monkeypatch.setattr(app.state.ingestion, "_process", crash)
+    r = client.post("/api/items", json={"url": "https://example.com/crash"}, headers=h("crash@ucu.edu.ua"))
+    assert client.get(f"/api/items/{r.json()['id']}", headers=h("crash@ucu.edu.ua")).json()["status"] == "failed"

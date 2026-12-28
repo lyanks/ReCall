@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text
 from sqlalchemy import false as sa_false
@@ -31,7 +31,32 @@ class Item(Base):
     # the user's own key phrases (e.g. for a TikTok whose content we could not read)
     tags: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     status: Mapped[str] = mapped_column(String(20), default="processing")  # processing | ready | failed
+    # when it last went into "processing"; a job lost on a restart times out from here (see is_stuck)
+    processing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True,
+                                                              default=lambda: datetime.now(timezone.utc))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+# A job normally takes seconds (fetch timeouts are 10 s, the AI digest at most a few minutes).
+# Still "processing" after this long means the job was lost (e.g. the server restarted) or hung.
+PROCESSING_TIMEOUT = timedelta(minutes=10)
+
+
+def start_processing(item: "Item") -> None:
+    """Call before enqueueing a job for the item, so the timeout counts from now."""
+    item.status = "processing"
+    item.processing_since = datetime.now(timezone.utc)
+
+
+def is_stuck(item: "Item", now: datetime | None = None) -> bool:
+    if item.status != "processing":
+        return False
+    since = item.processing_since or item.created_at
+    if since is None:
+        return False
+    if since.tzinfo is None:  # SQLite gives naive datetimes; we always store UTC
+        since = since.replace(tzinfo=timezone.utc)
+    return (now or datetime.now(timezone.utc)) - since > PROCESSING_TIMEOUT
 
 
 SOCIAL = {"tiktok", "instagram"}

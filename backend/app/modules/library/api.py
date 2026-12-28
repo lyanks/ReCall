@@ -11,7 +11,7 @@ from ..analytics.service import log_event
 from ..identity.api import current_user
 from ..identity.models import User
 from ..search.ports import SearchDoc
-from .models import SOCIAL, Item, content_unknown, is_upload
+from .models import SOCIAL, Item, content_unknown, is_stuck, is_upload, start_processing
 
 router = APIRouter(prefix="/items", tags=["library"])
 
@@ -55,6 +55,16 @@ class ItemOut(BaseModel):
     tags: list[str] = []
     needs_tags: bool = False
     created_at: datetime
+
+
+def fail_stuck(items, db: Session) -> None:
+    """A card whose background job was lost (server restart) or hung would say "processing" forever.
+    After PROCESSING_TIMEOUT it shows as failed instead; a job that still finishes later sets it to ready."""
+    stuck = [i for i in items if is_stuck(i)]
+    for item in stuck:
+        item.status = "failed"
+    if stuck:
+        db.commit()
 
 
 def to_out(item: Item, snippet: str | None = None) -> ItemOut:
@@ -119,6 +129,7 @@ def list_items(
     stmt = select(Item).where(Item.owner_id == user.id)
     if topic:
         stmt = stmt.where(Item.topic == topic)
+    fail_stuck(db.scalars(select(Item).where(Item.owner_id == user.id, Item.status == "processing")).all(), db)
     if q and q.strip():
         log_event(db, user.id, "search")
         db.commit()
@@ -142,14 +153,16 @@ def _own(item_id: int, user: User, db: Session) -> Item:
 
 @router.get("/{item_id}", response_model=ItemOut)
 def get_item(item_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return to_out(_own(item_id, user, db))
+    item = _own(item_id, user, db)
+    fail_stuck([item], db)
+    return to_out(item)
 
 
 @router.post("/{item_id}/refresh", response_model=ItemOut, status_code=status.HTTP_202_ACCEPTED)
 def refresh_item(item_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Fetch the source again (e.g. after the extractor got better)."""
     item = _own(item_id, user, db)
-    item.status = "processing"
+    start_processing(item)
     db.commit()
     request.app.state.tasks.enqueue(request.app.state.ingestion.process, item.id, True)
     return to_out(item)
@@ -166,7 +179,7 @@ def update_item(item_id: int, body: ItemUpdate, request: Request, user: User = D
         if title:
             item.title = title
         else:  # back to the source's own title
-            item.status = "processing"
+            start_processing(item)
             db.commit()
             request.app.state.tasks.enqueue(request.app.state.ingestion.process, item.id, True)
     if body.tags is not None:
