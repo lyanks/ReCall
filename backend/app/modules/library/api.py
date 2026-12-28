@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, HttpUrl, StringConstraints
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ...db import get_db
@@ -11,7 +11,9 @@ from ..analytics.service import log_event
 from ..identity.api import current_user
 from ..identity.models import User
 from ..search.ports import SearchDoc
-from .models import SOCIAL, Item, content_unknown, expire_stuck, is_upload, mark_processing
+from .links import link_key
+from .models import (ALIVE, SOCIAL, UNDO_WINDOW, Item, content_unknown, expire_stuck, is_upload, mark_processing,
+                     purge_deleted)
 
 router = APIRouter(prefix="/items", tags=["library"])
 
@@ -24,6 +26,7 @@ Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_
 class ItemCreate(BaseModel):
     url: HttpUrl
     topic: str | None = Field(None, max_length=120, description="Chosen by the user while adding; empty = automatic")
+    allow_duplicate: bool = Field(False, description="Save even if the library already has this link")
 
 
 class ItemUpdate(BaseModel):
@@ -63,6 +66,16 @@ class ItemOut(BaseModel):
     created_at: datetime
 
 
+class ItemDetail(ItemOut):
+    """One material on its own page: also the whole extracted text."""
+    text: str = ""
+    text_truncated: bool = False
+
+
+# the item page shows the extracted text; a 30-page PDF is ~100k characters, more is not worth sending
+DETAIL_TEXT_MAX = 150_000
+
+
 def to_out(item: Item, snippet: str | None = None) -> ItemOut:
     snippet = item.text[:200] if snippet is None else snippet
     return ItemOut(id=item.id, source_type=item.source_type, url=item.url, title=item.title or item.url,
@@ -73,11 +86,25 @@ def to_out(item: Item, snippet: str | None = None) -> ItemOut:
                    created_at=item.created_at)
 
 
-@router.post("", response_model=ItemOut, status_code=status.HTTP_202_ACCEPTED)
+def find_duplicate(db: Session, owner_id: int, url: str) -> Item | None:
+    """The user's material with the same link (see link_key), newest first. Uploads never count."""
+    key = link_key(url)
+    rows = db.execute(select(Item.id, Item.url).where(Item.owner_id == owner_id, ALIVE)
+                      .order_by(Item.created_at.desc(), Item.id.desc())).all()
+    found = next((item_id for item_id, u in rows if link_key(u) == key), None)
+    return db.get(Item, found) if found else None
+
+
+@router.post("", response_model=ItemOut, status_code=status.HTTP_202_ACCEPTED,
+             responses={409: {"description": "The library already has this link (detail.item is that material)"}})
 def add_item(body: ItemCreate, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Saves the link and returns at once (202); text extraction runs in the background."""
+    """Saves the link and returns at once (202); text extraction runs in the background.
+    A link the library already has gets 409 with the existing material, unless allow_duplicate is set."""
     ingestion = request.app.state.ingestion
     url = str(body.url)
+    if not body.allow_duplicate and (dup := find_duplicate(db, user.id, url)):
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "duplicate", "message": "This link is already saved.",
+                                                       "item": to_out(dup).model_dump(mode="json")})
     topic = (body.topic or "").strip()
     item = Item(owner_id=user.id, url=url, source_type=ingestion.detect_type(url), title=url, topic=topic or "Unsorted")
     db.add(item)
@@ -105,7 +132,7 @@ def list_topics(user: User = Depends(current_user), db: Session = Depends(get_db
     """The user's topics with item counts, for the library grid and the topic picker."""
     rows = db.execute(
         select(Item.topic, Item.source_type, func.count(), func.max(Item.created_at))
-        .where(Item.owner_id == user.id).group_by(Item.topic, Item.source_type)
+        .where(Item.owner_id == user.id, ALIVE).group_by(Item.topic, Item.source_type)
     ).all()
     topics: dict[str, TopicOut] = {}
     for name, source, count, latest in rows:
@@ -115,7 +142,7 @@ def list_topics(user: User = Depends(current_user), db: Session = Depends(get_db
         t.latest = max(t.latest, latest)
     marks = db.execute(
         select(Item.topic, Item.study, func.count())
-        .where(Item.owner_id == user.id, Item.study.in_(("learned", "review"))).group_by(Item.topic, Item.study)
+        .where(Item.owner_id == user.id, ALIVE, Item.study.in_(("learned", "review"))).group_by(Item.topic, Item.study)
     ).all()
     for name, study, count in marks:
         setattr(topics[name], study, count)
@@ -134,6 +161,44 @@ def reset_study(body: TopicRef, user: User = Depends(current_user), db: Session 
     db.commit()
 
 
+UNSORTED = "Unsorted"
+
+
+class TopicRename(TopicRef):
+    to: str = Field(min_length=1, max_length=120)
+
+
+class TopicChange(BaseModel):
+    name: str
+    moved: int
+
+
+@topics_router.post("/rename", response_model=TopicChange)
+def rename_topic(body: TopicRename, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Rename a topic in one step. If a topic with the new name exists, the two are merged.
+    Materials keep their notes, tags and exam prep marks."""
+    to = " ".join(body.to.split())
+    if not to:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Empty topic name")
+    # "algorithms" -> the existing "Algorithms": a merge, not a second topic that differs only in case
+    existing = db.scalars(select(Item.topic).where(Item.owner_id == user.id, ALIVE).distinct()).all()
+    to = next((t for t in existing if t.lower() == to.lower() and t != body.name), to)
+    moved = db.execute(update(Item).where(Item.owner_id == user.id, Item.topic == body.name).values(topic=to)).rowcount
+    db.commit()
+    return TopicChange(name=to, moved=moved or 0)
+
+
+@topics_router.post("/delete", response_model=TopicChange)
+def delete_topic(body: TopicRef, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Remove a topic. Its materials are NOT deleted: they move to Unsorted ("Без теми") with their notes and marks."""
+    if body.name == UNSORTED:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unsorted is not a topic of its own")
+    moved = db.execute(update(Item).where(Item.owner_id == user.id, Item.topic == body.name)
+                       .values(topic=UNSORTED)).rowcount
+    db.commit()
+    return TopicChange(name=UNSORTED, moved=moved or 0)
+
+
 @router.get("", response_model=list[ItemOut])
 def list_items(
     request: Request,
@@ -145,7 +210,7 @@ def list_items(
 ):
     if expire_stuck(db, user.id):
         db.commit()
-    stmt = select(Item).where(Item.owner_id == user.id)
+    stmt = select(Item).where(Item.owner_id == user.id, ALIVE)
     if topic:
         stmt = stmt.where(Item.topic == topic)
     if q and q.strip():
@@ -162,16 +227,20 @@ def list_items(
     return [to_out(i) for i in db.scalars(stmt)]
 
 
-def _own(item_id: int, user: User, db: Session) -> Item:
+def _own(item_id: int, user: User, db: Session, deleted: bool = False) -> Item:
+    """The user's item; a deleted one only when deleted=True (to undo the delete)."""
     item = db.get(Item, item_id)
-    if item is None or item.owner_id != user.id:
+    if item is None or item.owner_id != user.id or (item.deleted_at is not None) != deleted:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Item not found")
     return item
 
 
-@router.get("/{item_id}", response_model=ItemOut)
+@router.get("/{item_id}", response_model=ItemDetail)
 def get_item(item_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return to_out(_own(item_id, user, db))
+    """One material with its whole extracted text, for the item page."""
+    item = _own(item_id, user, db)
+    text = item.text or ""
+    return ItemDetail(**to_out(item).model_dump(), text=text[:DETAIL_TEXT_MAX], text_truncated=len(text) > DETAIL_TEXT_MAX)
 
 
 @router.post("/{item_id}/refresh", response_model=ItemOut, status_code=status.HTTP_202_ACCEPTED)
@@ -218,9 +287,21 @@ def update_item(item_id: int, body: ItemUpdate, request: Request, user: User = D
 
 @router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_item(item_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    from ..files.models import StoredFile  # an uploaded file goes with its item (also frees the user's quota)
-
+    """Hides the item at once; it (and its uploaded file) is removed for good after UNDO_WINDOW,
+    so POST /items/{id}/restore can still bring it back."""
     item = _own(item_id, user, db)
-    db.execute(delete(StoredFile).where(StoredFile.item_id == item.id))
-    db.delete(item)
+    item.deleted_at = datetime.now(timezone.utc)
+    purge_deleted(db)  # a good moment to drop the ones whose undo time is over
     db.commit()
+
+
+@router.post("/{item_id}/restore", response_model=ItemOut)
+def restore_item(item_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Undo a delete made less than UNDO_WINDOW ago."""
+    item = _own(item_id, user, db, deleted=True)
+    deleted_at = item.deleted_at if item.deleted_at.tzinfo else item.deleted_at.replace(tzinfo=timezone.utc)  # SQLite
+    if datetime.now(timezone.utc) - deleted_at > UNDO_WINDOW:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Item not found")
+    item.deleted_at = None
+    db.commit()
+    return to_out(item)

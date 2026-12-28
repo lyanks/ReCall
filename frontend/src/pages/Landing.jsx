@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { Icon, SourceIcon } from "../components/Icons.jsx";
 import { SUPPORT_UAH, SUPPORT_URL, SupportButton } from "../components/Support.jsx";
 import { LanguageSwitch, useT } from "../i18n.jsx";
+import { useAiEnabled } from "../aiStatus.js";
 
 /** Fades sections in as they scroll into view (skipped when the user prefers less motion). */
 function useReveal() {
@@ -41,6 +42,9 @@ const STEPS = [
 export function Landing({ appName }) {
   const t = useT();
   const ref = useReveal();
+  // without AI the search goes by words in the text: don't promise search by meaning in your own words
+  const words = useAiEnabled() !== true;
+  const honest = (key) => (words && t(`${key}Words`) !== `${key}Words` ? t(`${key}Words`) : t(key));
   const lang = t.lang === "en" ? "en" : "uk";
 
   return (
@@ -107,7 +111,7 @@ export function Landing({ appName }) {
                 <div className="step-text">
                   <span className="step-num">{n}</span>
                   <h3>{t(`land.s${n}.t`)}</h3>
-                  <p>{t(`land.s${n}.d`)}</p>
+                  <p>{honest(`land.s${n}.d`)}</p>
                 </div>
                 <Shot name={shot} alt={t(`land.s${n}.t`)} />
               </li>
@@ -124,7 +128,7 @@ export function Landing({ appName }) {
               <div className="why-card reveal" key={i} style={{ transitionDelay: `${i * 80}ms` }}>
                 <span className="why-ic"><Icon name={ic} size={24} /></span>
                 <h3>{t(`land.why.${i}t`)}</h3>
-                <p>{t(`land.why.${i}d`)}</p>
+                <p>{honest(`land.why.${i}d`)}</p>
               </div>
             ))}
           </div>

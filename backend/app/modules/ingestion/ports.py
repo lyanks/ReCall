@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, Sequence
 
 
 @dataclass
@@ -18,7 +18,17 @@ class ContentExtractor(Protocol):
     def extract(self, url: str) -> Extracted: ...
 
 
-class TopicClassifier(Protocol):
-    """Port: keyword rules now; an LLM adapter (Claude API via LLMClient) later."""
+@dataclass
+class TopicExample:
+    """One material the user has already filed: its topic and its words (title, tags, note, start of the text)."""
 
-    def classify(self, title: str, text: str) -> str: ...
+    topic: str
+    text: str
+
+
+class TopicClassifier(Protocol):
+    """Port: picks a topic without AI. KeywordTopicClassifier = fixed rules for six subjects;
+    LearnedTopicClassifier = learns from the user's own filed materials (examples), rules as a fallback.
+    The LLM digest may still file what these leave in Unsorted."""
+
+    def classify(self, title: str, text: str, examples: Sequence[TopicExample] = ()) -> str: ...

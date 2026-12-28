@@ -22,7 +22,7 @@ class MyStats(BaseModel):
 @router.get("/me", response_model=MyStats)
 def my_stats(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Numbers for the profile page."""
-    mine = Item.owner_id == user.id
+    mine = (Item.owner_id == user.id) & Item.deleted_at.is_(None)  # not the ones waiting for "Undo"
     by_source = dict(db.execute(select(Item.source_type, func.count()).where(mine).group_by(Item.source_type)).all())
     return MyStats(
         items=sum(by_source.values()),

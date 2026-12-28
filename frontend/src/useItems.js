@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api.js";
+import { useOnChanged } from "./toast.jsx";
 
 // While a card is processing: ask every 1.5 s, then slower (up to every 10 s). The server turns a card whose job
 // was lost into "failed" after 10 minutes, so polling ends; the cap below is only a safety net.
@@ -55,6 +56,10 @@ export function useItems({ q = "", limit, topic } = {}) {
 
   // after the user adds or changes something, check quickly again
   const reload = useCallback(() => { poll.current = null; return load(); }, [load]);
+  // a change made elsewhere (a delete, its "Undo", a renamed topic); search results only update their cards,
+  // so no AI call is spent on running the search again
+  const onChanged = useCallback(() => (q ? refreshCards() : reload()), [q, refreshCards, reload]);
+  useOnChanged(onChanged);
 
   return { items, setItems, error, reload };
 }
