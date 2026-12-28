@@ -134,3 +134,91 @@ def test_hedging_sentences_are_dropped():
     assert clean_summary("Патерн Observer: видавець сповіщає підписників. Ймовірно, є приклад коду.") == \
         "Патерн Observer: видавець сповіщає підписників."
     assert clean_summary("Probably about sorting. Merge sort in O(n log n).") == "Merge sort in O(n log n)."
+
+
+# --- spending fewer tokens -------------------------------------------------------------------------------------
+
+def test_same_search_asks_the_model_once(llm):
+    who = h("cache@ucu.edu.ua")
+    client.post("/api/items", json={"url": "https://example.com/dp"}, headers=who)
+    for q in ("динамічне програмування", "  Динамічне   програмування "):
+        found = client.get("/api/items", params={"q": q}, headers=who).json()
+        assert len(found) == 1
+    assert len(llm.queries) == 1
+    # a new material changes the library, so the old answer is not reused
+    client.post("/api/items", json={"url": "https://example.com/pasta"}, headers=who)
+    client.get("/api/items", params={"q": "динамічне програмування"}, headers=who)
+    assert len(llm.queries) == 2
+
+
+def test_failed_search_is_not_remembered(llm):
+    who = h("cache2@ucu.edu.ua")
+    client.post("/api/items", json={"url": "https://example.com/dp"}, headers=who)
+    llm.fail = True
+    client.get("/api/items", params={"q": "динамічне програмування"}, headers=who)
+    llm.fail = False
+    found = client.get("/api/items", params={"q": "динамічне програмування"}, headers=who).json()
+    assert len(llm.queries) == 2 and len(found) == 1
+
+
+def test_remembered_search_expires():
+    from app.modules.ai.ports import Card
+    from app.modules.search.semantic import PickCache
+
+    now = [0.0]
+    cache = PickCache(ttl=600, size=2, clock=lambda: now[0])
+    cards = [Card(1, "DP", "Algorithms", "", "")]
+    key = cache.key("dp", cards)
+    cache.put(key, [1])
+    now[0] = 599
+    assert cache.get(key) == [1]
+    now[0] = 1200
+    assert cache.get(key) is None
+    for q in ("a", "b", "c"):  # the oldest entry goes when the cache is full
+        cache.put(cache.key(q, cards), [1])
+    assert cache.get(cache.key("a", cards)) is None and cache.get(cache.key("c", cards)) == [1]
+
+
+def test_failed_digest_is_retried_at_most_once_a_day(llm, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.db import SessionLocal
+    from app.modules.library.models import Item
+
+    who = h("retry@ucu.edu.ua")
+    llm.fail = True
+    item = client.post("/api/items", json={"url": "https://example.com/dp"}, headers=who).json()
+    calls = llm.digested
+    app.state.ingestion.backfill()  # a restart right after: no new call
+    assert llm.digested == calls
+    with SessionLocal() as db:  # a day later it is tried again
+        db.get(Item, item["id"]).digest_failed_at = datetime.now(timezone.utc) - timedelta(days=1, minutes=1)
+        db.commit()
+    llm.fail = False
+    app.state.ingestion.backfill()
+    got = client.get(f"/api/items/{item['id']}", headers=who).json()
+    assert llm.digested == calls + 1 and got["summary"]
+
+
+def test_search_marks_library_for_prompt_caching(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.modules.ai.adapters import ClaudeClient, _PickOut
+    from app.modules.ai.ports import Card
+
+    sent = {}
+
+    class Messages:
+        def parse(self, **kwargs):
+            sent.update(kwargs)
+            usage = SimpleNamespace(input_tokens=10, cache_read_input_tokens=900, cache_creation_input_tokens=0,
+                                    output_tokens=5)
+            return SimpleNamespace(stop_reason="end_turn", parsed_output=_PickOut(ids=[2]), usage=usage)
+
+    claude = ClaudeClient.__new__(ClaudeClient)
+    claude.model = "claude-haiku-5-5"
+    claude.client = SimpleNamespace(with_options=lambda **_: SimpleNamespace(messages=Messages()))
+    assert claude.pick_relevant("dp", [Card(2, "DP", "Algorithms", "about dp", "dp")]) == [2]
+    library, query = sent["messages"][0]["content"]
+    assert library["cache_control"] == {"type": "ephemeral"} and "<library>" in library["text"]
+    assert "cache_control" not in query and query["text"] == "Query: dp"

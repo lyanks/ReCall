@@ -2,8 +2,9 @@
 Runs as a background job."""
 
 import logging
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..ai.adapters import NoLLM
@@ -22,6 +23,10 @@ UNSORTED = "Unsorted"
 AI_INPUT_CHARS = 12_000
 # the automatic topic learns from this many of the user's newest filed materials
 LEARN_FROM = 400
+# A digest that failed is retried by the start-up backfill no sooner than this. Render restarts the server often
+# (sleep, deploys), and without a pause every restart would pay for the same failing call again.
+# "Refresh" on the card always tries again at once.
+DIGEST_RETRY_AFTER = timedelta(days=1)
 
 
 class IngestionService:
@@ -113,7 +118,13 @@ class IngestionService:
                                 [t for t in topics if t != UNSORTED], **kwargs)
         except Exception:
             log.exception("AI digest failed for item %s", item.id)
+            try:
+                item.digest_failed_at = datetime.now(timezone.utc)
+                db.commit()
+            except Exception:
+                db.rollback()
             return
+        item.digest_failed_at = None
         item.summary, item.summary_en = d.summary_uk, d.summary_en
         item.key_topics, item.key_topics_en, item.keywords = d.key_topics, d.key_topics_en, " ".join(d.keywords) or item.title or item.url
         # The keyword rules know only a few subjects; let the model file what they could not.
@@ -146,7 +157,10 @@ class IngestionService:
             return
         db: Session = self.session_factory()
         try:
-            items = db.scalars(select(Item).where(Item.status == "ready", Item.keywords == "", ALIVE)
+            retry_before = datetime.now(timezone.utc) - DIGEST_RETRY_AFTER
+            items = db.scalars(select(Item).where(Item.status == "ready", Item.keywords == "", ALIVE,
+                                                  or_(Item.digest_failed_at.is_(None),
+                                                      Item.digest_failed_at < retry_before))
                                .order_by(Item.id.desc()).limit(limit)).all()
             for item in items:
                 self._digest(db, item, may_set_topic=False)
