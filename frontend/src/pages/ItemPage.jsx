@@ -7,7 +7,7 @@ import { TopicDialog } from "../components/TopicDialog.jsx";
 import { useT } from "../i18n.jsx";
 import { deleteWithUndo } from "../itemActions.js";
 import { go } from "../router.js";
-import { useOnChanged } from "../toast.jsx";
+import { showToast, useOnChanged } from "../toast.jsx";
 
 const TEXT_PREVIEW = 1200; // characters of the extracted text shown before "Show all"
 
@@ -67,10 +67,10 @@ export function ItemPage({ id }) {
   const longText = text.length > TEXT_PREVIEW;
   const topicPath = `/library/${encodeURIComponent(item.topic)}`;
 
-  const remove = run(async () => {
-    await deleteWithUndo(item, t);
-    go(topicPath);
-  });
+  async function remove() {
+    go(topicPath); // leave first: this page has nothing to show once the material is gone
+    try { await deleteWithUndo(item, t); } catch (err) { showToast({ text: err.message, error: true }); }
+  }
 
   return (
     <article className="item-page">
@@ -104,7 +104,7 @@ export function ItemPage({ id }) {
             )}
             <button onClick={() => setDialog("edit")}><Icon name="pencil" size={16} />{t("edit.title")}</button>
             <button onClick={() => setDialog("topic")}><Icon name="tag" size={16} />{t("item.changeTopic")}</button>
-            <button className="ghost icon-danger" disabled={busy} onClick={remove}><Icon name="trash" size={16} />{t("item.delete")}</button>
+            <button className="ghost icon-danger" onClick={remove}><Icon name="trash" size={16} />{t("item.delete")}</button>
           </div>
         </div>
       </header>

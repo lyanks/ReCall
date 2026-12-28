@@ -56,7 +56,7 @@ Planned next: reminders to review (1, 3, 7 days), AI summary or self-check quest
 | `TaskQueue` | `ThreadTaskQueue` (in-process), `InlineTaskQueue` for tests | Redis + RQ, or Cloud Tasks, once jobs get slow or the API gets more than one instance |
 | `ContentExtractor` | `WebPageExtractor`, `YouTubeExtractor`, `TikTokExtractor` (oEmbed), `InstagramExtractor` (og tags), `PdfLinkExtractor` (name only) | subtitles, PDF text via the worker + object storage |
 | `SearchIndex` | `SemanticSearch` (Claude picks matches by meaning) with `KeywordRanker` as fallback | pgvector + embeddings once libraries reach thousands of items |
-| `TopicClassifier` | `KeywordTopicClassifier`, Claude fills in what the rules leave Unsorted | |
+| `TopicClassifier` | `LearnedTopicClassifier` (learns from the user's own topics, no AI) → `KeywordTopicClassifier` rules; Claude fills in what is left Unsorted | |
 | `FileStore` | `PostgresFileStore` (bytes in Postgres) | S3-compatible storage (Cloudflare R2) |
 | `LLMClient` | `ClaudeClient` (Anthropic SDK, `claude-haiku-5-5`), `NoLLM` without a key, `FakeLLM` in tests | another model or vendor |
 
