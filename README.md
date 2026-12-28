@@ -15,7 +15,7 @@ ReCall is a web app for UCU students preparing for exams. A student drops a link
 3. The card shows "processing…" for a few seconds, then gets a topic and a short AI summary.
 4. Type what you remember into **Search**, in Ukrainian or English, e.g. "how a hash table handles collisions". ReCall finds the item by meaning, not by the exact words.
 
-## What works now (v0.8)
+## What works now (v0.9)
 
 - Sign up / sign in with **Firebase Auth** (Google or email + password). We do not store passwords.
 - Add a link: the API saves it and answers `202` at once; a background job fetches the page, extracts the text and picks a topic. The UI shows "processing…" until it is done.
@@ -26,9 +26,11 @@ ReCall is a web app for UCU students preparing for exams. A student drops a link
 - Ukrainian and English interface: the user picks the language on the sign-in screen or in Settings (default follows the browser). AI summaries are shown in the chosen language.
 - **File upload:** drag a file onto the page or pick one (PDF, DOCX, PPTX, TXT, MD, PNG/JPG/WebP). Text is extracted in the background and the file opens again from its card. Limits so a 1000-page file cannot burn tokens: up to 10 MB per file (photos 5 MB), only the first 30 PDF pages / 60 slides are read, **the AI sees only the first 12,000 characters (≈ 8 pages, ~3–4k tokens)** while keyword search uses all the extracted text, 30 uploads a day and 100 MB of files per account. Photos of notes go to Claude as an image.
 - Edit an item's title; cards show a preview image where the page or video has one.
+- **Own notes** on any material ("the key part is at 12:00", "was in the exam"), written on the card or in the edit dialog. Keyword search finds them like key phrases.
+- **Exam prep mode** inside a topic (no AI needed): the topic becomes a review plan, "review" first, then "not learned yet", then "learned", with a progress bar on the topic and on its library tile, and "start over" to clear the marks.
 - Usage events (sign-up, sign-in, add, search) for the validation metrics in the feedback report.
 
-Planned next: exam prep (summary or self-check questions per topic), Telegram bot.
+Planned next: reminders to review (1, 3, 7 days), AI summary or self-check questions per topic, Telegram bot.
 
 ## Architecture
 

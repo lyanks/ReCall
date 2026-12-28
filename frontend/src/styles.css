@@ -532,3 +532,59 @@ h2.tight { margin: 0 0 14px; font-size: 16px; }
 .share-note.saved { border-color: var(--ok); }
 .share-note.error, .share-note.nolink { border-color: var(--danger); }
 .share-note .icon-btn { background: none; border: 0; font-size: 20px; line-height: 1; padding: 2px 6px; cursor: pointer; color: inherit; }
+
+/* Own notes on a material */
+textarea { width: 100%; padding: 10px 14px; border: 1.5px solid var(--border-strong); border-radius: var(--radius-sm);
+  font: inherit; font-size: 15px; line-height: 1.5; background: var(--surface); color: var(--fg); resize: vertical; min-height: 72px; }
+textarea:hover { border-color: var(--muted); }
+textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+textarea::placeholder { color: var(--muted); }
+.field-label > textarea { font-weight: 400; }
+.item-body button.note { display: flex; align-items: flex-start; gap: 8px; justify-content: flex-start; text-align: left; height: auto;
+  padding: 8px 10px; margin-top: 6px; border: 0; border-left: 3px solid var(--mark); border-radius: 4px 10px 10px 4px;
+  background: color-mix(in srgb, var(--mark) 16%, var(--surface)); color: var(--fg); font-size: 14px; font-weight: 400;
+  line-height: 1.45; white-space: normal; width: 100%; cursor: text; }
+.item-body button.note svg { margin-top: 2px; color: var(--muted); }
+.item-body button.note span { white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical; overflow: hidden; }
+.item-body button.note:hover { background: color-mix(in srgb, var(--mark) 28%, var(--surface)); }
+.note-form { display: grid; gap: 8px; margin-top: 6px; }
+.note-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.note-actions .muted { flex: 1 1 180px; }
+.note-actions button { height: 36px; padding: 0 14px; font-size: 14px; }
+
+/* Exam prep mode */
+.view-switch { margin: 10px 0 4px; }
+.view-switch button { gap: 6px; }
+.prep-summary { display: grid; gap: 12px; margin: 16px 0 6px; }
+.prep-numbers { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.prep-numbers strong { font-family: var(--font-display); font-size: 20px; font-weight: 650; }
+.prep-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
+.prep-foot .muted { flex: 1 1 260px; }
+.prep-foot button { height: 38px; padding: 0 12px; font-size: 14px; }
+.progress { display: flex; height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; width: 100%; }
+.prep-bar .progress { height: 12px; }
+.progress-learned { background: var(--ok); transition: width .25s; }
+.progress-review { background: var(--mark); transition: width .25s; }
+.tile-progress { display: grid; gap: 6px; }
+.prep-group h2 { display: flex; align-items: center; gap: 8px; }
+.prep-group.prep-review h2::before, .prep-group.prep-learned h2::before { content: ""; width: 10px; height: 10px; border-radius: 50%; }
+.prep-group.prep-review h2::before { background: var(--mark); }
+.prep-group.prep-learned h2::before { background: var(--ok); }
+.item.prep.study-review { border-left: 4px solid var(--mark); }
+.item.prep.study-learned { border-left: 4px solid var(--ok); }
+.item.prep.study-learned .item-title { color: var(--muted); }
+.study-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.study-btn { height: 34px; padding: 0 12px; font-size: 13px; border-radius: 999px; gap: 6px; color: var(--muted); }
+.study-btn:hover { color: var(--fg); }
+.study-btn.study-learned.active { background: var(--ok); border-color: var(--ok); color: var(--surface); }
+.study-btn.study-review.active { background: var(--mark); border-color: var(--mark); color: #1c1b22; }
+.study-chip { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 1px 8px; }
+.study-chip.study-learned { color: var(--ok); border: 1px solid currentColor; }
+.study-chip.study-review { color: var(--fg); background: color-mix(in srgb, var(--mark) 45%, transparent); }
+@media (prefers-reduced-motion: reduce) { .progress-learned, .progress-review { transition: none; } }
+.prep-group.prep-new h2::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--border-strong); box-sizing: border-box; }
+@media (max-width: 600px) {
+  .view-switch { display: flex; flex-wrap: nowrap; }
+  .view-switch button { flex: 1 1 auto; padding: 0 10px; font-size: 14px; min-width: 0; }
+}

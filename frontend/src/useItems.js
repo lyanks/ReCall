@@ -41,5 +41,5 @@ export function useItems({ q = "", limit, topic } = {}) {
   // after the user adds or changes something, check quickly again
   const reload = useCallback(() => { poll.current = null; return load(); }, [load]);
 
-  return { items, error, reload };
+  return { items, setItems, error, reload };
 }

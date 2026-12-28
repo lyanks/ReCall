@@ -266,3 +266,44 @@ def test_item_stuck_too_long_shows_as_failed_and_refresh_retries():
     assert items[recent]["status"] == "processing"  # its job may still be running
     assert client.post(f"/api/items/{stuck}/refresh", headers=h("stuck@ucu.edu.ua")).status_code == 202
     assert client.get(f"/api/items/{stuck}", headers=h("stuck@ucu.edu.ua")).json()["status"] == "ready"
+
+
+def test_note_is_saved_cleaned_and_searchable():
+    u = h("notes@ucu.edu.ua")
+    item = client.post("/api/items", json={"url": "https://example.com/lecture"}, headers=u).json()
+    assert item["note"] == "" and item["study"] == "new"
+    r = client.patch(f"/api/items/{item['id']}", json={"note": "  важливе на 12-й хвилині  \n\n\n\nбуло на екзамені \n"}, headers=u)
+    assert r.json()["note"] == "важливе на 12-й хвилині\n\nбуло на екзамені"
+    found = client.get("/api/items", params={"q": "екзамені"}, headers=u).json()
+    assert [i["id"] for i in found] == [item["id"]]
+    # other fields stay as they were; an empty note removes it
+    assert client.patch(f"/api/items/{item['id']}", json={"topic": "Exam prep"}, headers=u).json()["note"].startswith("важливе")
+    assert client.patch(f"/api/items/{item['id']}", json={"note": "   "}, headers=u).json()["note"] == ""
+    assert client.patch(f"/api/items/{item['id']}", json={"note": "x" * 2001}, headers=u).status_code == 422
+    # the note survives fetching the source again
+    client.patch(f"/api/items/{item['id']}", json={"note": "мітка"}, headers=u)
+    client.post(f"/api/items/{item['id']}/refresh", headers=u)
+    assert client.get(f"/api/items/{item['id']}", headers=u).json()["note"] == "мітка"
+
+
+def test_exam_prep_marks_progress_and_reset():
+    u = h("prep@ucu.edu.ua")
+    ids = [client.post("/api/items", json={"url": f"https://example.com/p{n}", "topic": "Бази даних"}, headers=u).json()["id"]
+           for n in range(3)]
+    other = client.post("/api/items", json={"url": "https://example.com/other", "topic": "Інше"}, headers=u).json()
+    assert client.patch(f"/api/items/{ids[0]}", json={"study": "learned"}, headers=u).json()["study"] == "learned"
+    assert client.patch(f"/api/items/{ids[1]}", json={"study": "review"}, headers=u).json()["study"] == "review"
+    client.patch(f"/api/items/{other['id']}", json={"study": "learned"}, headers=u)
+    assert client.patch(f"/api/items/{ids[2]}", json={"study": "maybe"}, headers=u).status_code == 422
+    topics = {t["name"]: t for t in client.get("/api/topics", headers=u).json()}
+    assert (topics["Бази даних"]["count"], topics["Бази даних"]["learned"], topics["Бази даних"]["review"]) == (3, 1, 1)
+    # back to "not yet"
+    assert client.patch(f"/api/items/{ids[1]}", json={"study": "new"}, headers=u).json()["study"] == "new"
+    # start the topic over: only that topic, only this user
+    other_user = h("prep2@ucu.edu.ua")
+    theirs = client.post("/api/items", json={"url": "https://example.com/t", "topic": "Бази даних"}, headers=other_user).json()
+    client.patch(f"/api/items/{theirs['id']}", json={"study": "learned"}, headers=other_user)
+    assert client.post("/api/topics/study/reset", json={"name": "Бази даних"}, headers=u).status_code == 204
+    assert {i["study"] for i in client.get("/api/items", params={"topic": "Бази даних"}, headers=u).json()} == {"new"}
+    assert client.get(f"/api/items/{other['id']}", headers=u).json()["study"] == "learned"
+    assert client.get(f"/api/items/{theirs['id']}", headers=other_user).json()["study"] == "learned"

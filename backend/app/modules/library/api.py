@@ -1,9 +1,9 @@
-from datetime import datetime
-from typing import Annotated
+from datetime import datetime, timezone
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, HttpUrl, StringConstraints
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from ...db import get_db
@@ -15,6 +15,8 @@ from .models import SOCIAL, Item, content_unknown, expire_stuck, is_upload, mark
 
 router = APIRouter(prefix="/items", tags=["library"])
 
+
+NOTE_MAX = 2000
 
 Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
@@ -28,6 +30,8 @@ class ItemUpdate(BaseModel):
     title: str | None = Field(None, max_length=300, description="Empty = back to the title from the source")
     topic: str | None = Field(None, min_length=1, max_length=120)
     tags: list[Tag] | None = Field(None, max_length=15)
+    note: str | None = Field(None, max_length=NOTE_MAX, description="The user's own note; empty removes it")
+    study: Literal["new", "review", "learned"] | None = Field(None, description="Exam prep mark")
 
 
 def needs_tags(item: Item) -> bool:
@@ -54,6 +58,8 @@ class ItemOut(BaseModel):
     image_url: str = ""
     tags: list[str] = []
     needs_tags: bool = False
+    note: str = ""
+    study: str = "new"  # new | review | learned
     created_at: datetime
 
 
@@ -63,7 +69,8 @@ def to_out(item: Item, snippet: str | None = None) -> ItemOut:
                    topic=item.topic, status=item.status, snippet=snippet, summary=item.summary or "",
                    summary_en=item.summary_en or "", key_topics=item.key_topics or [], tags=item.tags or [],
                    key_topics_en=item.key_topics_en or [], image_url=item.image_url or "",
-                   needs_tags=needs_tags(item), created_at=item.created_at)
+                   needs_tags=needs_tags(item), note=item.note or "", study=item.study or "new",
+                   created_at=item.created_at)
 
 
 @router.post("", response_model=ItemOut, status_code=status.HTTP_202_ACCEPTED)
@@ -86,6 +93,8 @@ class TopicOut(BaseModel):
     count: int
     sources: dict[str, int]
     latest: datetime
+    learned: int = 0  # exam prep progress
+    review: int = 0
 
 
 topics_router = APIRouter(prefix="/topics", tags=["library"])
@@ -104,7 +113,25 @@ def list_topics(user: User = Depends(current_user), db: Session = Depends(get_db
         t.count += count
         t.sources[source] = count
         t.latest = max(t.latest, latest)
+    marks = db.execute(
+        select(Item.topic, Item.study, func.count())
+        .where(Item.owner_id == user.id, Item.study.in_(("learned", "review"))).group_by(Item.topic, Item.study)
+    ).all()
+    for name, study, count in marks:
+        setattr(topics[name], study, count)
     return sorted(topics.values(), key=lambda t: (-t.count, t.name.lower()))
+
+
+class TopicRef(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+@topics_router.post("/study/reset", status_code=status.HTTP_204_NO_CONTENT)
+def reset_study(body: TopicRef, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Start the topic's exam prep over: clears every "learned" / "review" mark in it."""
+    db.execute(update(Item).where(Item.owner_id == user.id, Item.topic == body.name)
+               .values(study="", studied_at=None))
+    db.commit()
 
 
 @router.get("", response_model=list[ItemOut])
@@ -125,8 +152,8 @@ def list_items(
         log_event(db, user.id, "search")
         db.commit()
         items = {i.id: i for i in db.scalars(stmt)}
-        docs = [SearchDoc(i.id, i.title, i.topic, i.url, i.text, i.summary or "", i.keywords or "", " ".join(i.tags or []))
-                for i in items.values()]
+        docs = [SearchDoc(i.id, i.title, i.topic, i.url, i.text, i.summary or "", i.keywords or "", " ".join(i.tags or []),
+                          i.note or "") for i in items.values()]
         hits = request.app.state.search.search(q, docs)[: limit or 50]
         return [to_out(items[h.id], snippet=h.snippet) for h in hits]
     stmt = stmt.order_by(Item.created_at.desc(), Item.id.desc())
@@ -178,6 +205,13 @@ def update_item(item_id: int, body: ItemUpdate, request: Request, user: User = D
                 seen.add(t.lower())
                 tags.append(t)
         item.tags = tags
+    if body.note is not None:
+        # keep the user's line breaks, drop trailing spaces and runs of blank lines
+        lines = [ln.rstrip() for ln in body.note.strip().splitlines()]
+        item.note = "\n".join(ln for n, ln in enumerate(lines) if ln or (n and lines[n - 1]))
+    if body.study is not None:
+        item.study = "" if body.study == "new" else body.study
+        item.studied_at = None if body.study == "new" else datetime.now(timezone.utc)
     db.commit()
     return to_out(item)
 

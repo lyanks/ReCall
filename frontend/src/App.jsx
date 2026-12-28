@@ -93,7 +93,10 @@ function Shell({ user, setUser }) {
   const route = useRoute();
   let page;
   if (route === "/library") page = <Library />;
-  else if (route.startsWith("/library/")) page = <Library key={route} topic={decodeURIComponent(route.slice(9))} />;
+  else if (route.startsWith("/library/")) {
+    const [path, query] = route.split("?"); // #/library/<topic>?prep = exam prep mode
+    page = <Library key={path} topic={decodeURIComponent(path.slice(9))} prep={query === "prep"} />;
+  }
   else if (route === "/profile") page = <Profile user={user} />;
   else if (route === "/settings") page = <Settings user={user} onUserChanged={setUser} onSignOut={signOut} />;
   else page = <Home user={user} />;
