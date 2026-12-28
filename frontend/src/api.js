@@ -15,6 +15,7 @@ export async function api(path, { method = "GET", body, form } = {}) {
     const detail = Array.isArray(d) ? d.map((x) => x.msg).join(", ") : d?.message ?? d;
     const err = new Error(detail || `Request failed (${res.status})`);
     err.code = d?.code || (res.status === 413 ? "too_large" : undefined); // translated in the UI
+    err.data = d; // e.g. the material already saved, for code "duplicate"
     throw err;
   }
   return data;

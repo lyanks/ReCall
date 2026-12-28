@@ -142,7 +142,8 @@ def test_topic_chosen_while_adding_is_kept(monkeypatch):
     got = client.get(f"/api/items/{item['id']}", headers=u).json()
     assert got["status"] == "ready" and got["topic"] == "Exam prep"   # classifier would say Algorithms
     auto = client.post("/api/items", json={"url": "https://example.com/u", "topic": ""}, headers=u).json()
-    assert client.get(f"/api/items/{auto['id']}", headers=u).json()["topic"] == "Algorithms"
+    # the automatic topic learns from what the user filed: the same kind of material went to "Exam prep"
+    assert client.get(f"/api/items/{auto['id']}", headers=u).json()["topic"] == "Exam prep"
 
 
 def test_social_without_content_asks_for_tags_and_tags_are_searchable(monkeypatch):

@@ -3,13 +3,15 @@ import { api } from "./api.js";
 import { DEV_MODE, onUser, signInGoogle, signInLogin, signOut, signUpLogin, takePendingName } from "./auth.js";
 import { Nav } from "./components/Nav.jsx";
 import { Home } from "./pages/Home.jsx";
+import { ItemPage } from "./pages/ItemPage.jsx";
 import { Landing } from "./pages/Landing.jsx";
 import { Library } from "./pages/Library.jsx";
 import { Profile } from "./pages/Profile.jsx";
 import { Settings } from "./pages/Settings.jsx";
 import { I18nProvider, LanguageSwitch, useT } from "./i18n.jsx";
 import { applyTheme, loadPrefs } from "./prefs.js";
-import { go, useRoute } from "./router.js";
+import { go, parseRoute, useRoute } from "./router.js";
+import { Toaster } from "./toast.jsx";
 import { loginProblem, passwordProblem, passwordStrength } from "./validate.js";
 
 const APP_NAME = "ReCall";
@@ -90,22 +92,25 @@ function AuthForm({ initialMode = "signin" }) {
 /** "Forgot password?": a reset link goes to the confirmed email of the account (login or email). */
 
 function Shell({ user, setUser }) {
-  const route = useRoute();
+  const { path, params } = parseRoute(useRoute());
+  const q = params.get("q") || ""; // a search lives in the address: Back and reload return to the results
   let page;
-  if (route === "/library") page = <Library />;
-  else if (route.startsWith("/library/")) {
-    const [path, query] = route.split("?"); // #/library/<topic>?prep = exam prep mode
-    page = <Library key={path} topic={decodeURIComponent(path.slice(9))} prep={query === "prep"} />;
+  if (path === "/library") page = <Library q={q} />;
+  else if (path.startsWith("/library/")) {
+    // #/library/<topic>?prep = exam prep mode
+    page = <Library key={path} topic={decodeURIComponent(path.slice(9))} prep={params.has("prep")} />;
   }
-  else if (route === "/profile") page = <Profile user={user} />;
-  else if (route === "/settings") page = <Settings user={user} onUserChanged={setUser} onSignOut={signOut} />;
-  else page = <Home user={user} />;
+  else if (/^\/item\/\d+$/.test(path)) page = <ItemPage key={path} id={path.slice(6)} />;
+  else if (path === "/profile") page = <Profile user={user} />;
+  else if (path === "/settings") page = <Settings user={user} onUserChanged={setUser} onSignOut={signOut} />;
+  else page = <Home user={user} q={q} />;
 
   return (
     <>
-      <Nav appName={APP_NAME} route={route.startsWith("/library") ? "/library" : ["/profile", "/settings"].includes(route) ? route : "/"}
-        onSignOut={signOut} />
+      <Nav appName={APP_NAME} route={path.startsWith("/library") || path.startsWith("/item/") ? "/library"
+        : ["/profile", "/settings"].includes(path) ? path : "/"} onSignOut={signOut} />
       <main className="page">{page}</main>
+      <Toaster />
     </>
   );
 }

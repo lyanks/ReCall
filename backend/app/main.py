@@ -16,6 +16,7 @@ from .modules.identity.adapters import (DevAuthVerifier, DevPasswordAccounts, Fi
                                        FirebasePasswordAccounts)
 from .modules.ingestion.adapters import DEFAULT_EXTRACTORS, KeywordTopicClassifier
 from .modules.ingestion.service import IngestionService
+from .modules.ingestion.topics import LearnedTopicClassifier
 from .modules.library import api as library_api
 from .modules.search.ranker import KeywordRanker
 from .modules.search.semantic import SemanticSearch
@@ -23,7 +24,7 @@ from .platform.tasks import InlineTaskQueue, ThreadTaskQueue
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="ReCall API", version="0.9.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app = FastAPI(title="ReCall API", version="0.10.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
     # ---- wire adapters to ports ----
     app.state.auth = (DevAuthVerifier() if config.AUTH_PROVIDER == "dev"
@@ -33,7 +34,9 @@ def create_app() -> FastAPI:
     app.state.tasks = InlineTaskQueue() if config.TASK_QUEUE == "inline" else ThreadTaskQueue()
     app.state.llm = ClaudeClient(config.ANTHROPIC_API_KEY, config.AI_MODEL) if config.ANTHROPIC_API_KEY else NoLLM()
     app.state.search = SemanticSearch(app.state.llm, fallback=KeywordRanker())
-    app.state.ingestion = IngestionService(DEFAULT_EXTRACTORS, KeywordTopicClassifier(), SessionLocal, app.state.llm,
+    # automatic topic without AI: learned from the user's own topics, fixed rules as a fallback
+    topics = LearnedTopicClassifier(fallback=KeywordTopicClassifier())
+    app.state.ingestion = IngestionService(DEFAULT_EXTRACTORS, topics, SessionLocal, app.state.llm,
                                            files=PostgresFileStore(SessionLocal))
     # items whose job a restart lost (before backfill, so they come first)
     for item_id, keep_topic in app.state.ingestion.recover():

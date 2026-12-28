@@ -90,7 +90,8 @@ async def upload_item(request: Request, file: UploadFile = File(...), topic: str
 @router.get("/files/{token}/{name}", include_in_schema=False)
 def download(token: str, name: str, db: Session = Depends(get_db)):
     """The link on the card. The random token is the key, so it opens in a new tab without a login header."""
-    f = db.scalar(select(StoredFile).where(StoredFile.token == token))
+    f = db.scalar(select(StoredFile).join(Item, Item.id == StoredFile.item_id)
+                  .where(StoredFile.token == token, Item.deleted_at.is_(None)))
     if f is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found")
     return Response(f.data, media_type=f.content_type, headers={

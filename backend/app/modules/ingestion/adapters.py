@@ -197,7 +197,7 @@ class KeywordTopicClassifier:
         "Programming": ["python", "java", "c++", "javascript", "programming"],
     }
 
-    def classify(self, title: str, text: str) -> str:
+    def classify(self, title: str, text: str, examples=()) -> str:  # fixed rules: examples are not used
         haystack = f"{title} {text[:5000]}".lower()
         best, best_hits = "Unsorted", 0
         for topic, words in self.RULES.items():

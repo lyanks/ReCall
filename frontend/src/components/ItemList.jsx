@@ -1,18 +1,18 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { useT } from "../i18n.jsx";
-import { ConfirmDialog } from "./Dialog.jsx";
 import { Icon, SourceIcon } from "./Icons.jsx";
 import { EditItemDialog } from "./EditItemDialog.jsx";
 import { TopicDialog } from "./TopicDialog.jsx";
 import { NOTE_MAX } from "../validate.js";
+import { deleteWithUndo, itemHref } from "../itemActions.js";
 
 /** Preview picture (YouTube thumbnail, page og:image); the source icon when there is none or it fails to load. */
 function Thumb({ item }) {
   const [broken, setBroken] = useState(false);
   if (!item.image_url || broken) return <SourceIcon type={item.source_type} />;
   return (
-    <a className="thumb" href={item.url} target="_blank" rel="noreferrer" tabIndex={-1} aria-hidden="true">
+    <a className="thumb" href={itemHref(item)} tabIndex={-1} aria-hidden="true">
       <img src={item.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
       <SourceIcon type={item.source_type} size={12} />
     </a>
@@ -20,7 +20,7 @@ function Thumb({ item }) {
 }
 
 /** The user's own note on the card: shown as text, edited in place (Ctrl+Enter saves, Esc cancels). */
-function Note({ item, editing, onEditing, onSave }) {
+export function Note({ item, editing, onEditing, onSave }) {
   const t = useT();
   const [draft, setDraft] = useState(item.note || "");
   const [busy, setBusy] = useState(false);
@@ -61,7 +61,7 @@ function Note({ item, editing, onEditing, onSave }) {
 }
 
 /** Exam prep marks on a card: "learned" and "review"; pressing the active one clears it. */
-function StudyButtons({ item, onStudy }) {
+export function StudyButtons({ item, onStudy }) {
   const t = useT();
   const mark = (value, icon, label) => {
     const on = item.study === value;
@@ -91,10 +91,14 @@ function ItemCard({ item, showTopic, prep, onEdit, onTags, onDelete, onRetry, on
     <article className={`card item${prep ? ` prep study-${item.study || "new"}` : ""}`}>
       <Thumb item={item} />
       <div className="item-body">
-        <a className="item-title" href={item.url} target="_blank" rel="noreferrer">{item.title || item.url}</a>
+        {/* the title opens the material's own page; the source opens from the "↗" link below */}
+        <a className="item-title" href={itemHref(item)}>{item.title || item.url}</a>
         <div className="meta">
           {showTopic && <span className="chip">{t.topic(item.topic)}</span>}
           <span>{t.source(item.source_type)}{item.created_at && ` · ${t.ago(item.created_at)}`}</span>
+          <a className="src-link" href={item.url} target="_blank" rel="noreferrer" title={item.url}>
+            <Icon name="external" size={13} />{t("item.open")}
+          </a>
           {!prep && item.study && item.study !== "new" && (
             <span className={`study-chip study-${item.study}`}>{t(`prep.${item.study}`)}</span>
           )}
@@ -148,7 +152,6 @@ function ItemCard({ item, showTopic, prep, onEdit, onTags, onDelete, onRetry, on
 export function ItemList({ items, groupByTopic, prep, onStudy, onChanged, askTagsFor, onAsked }) {
   const t = useT();
   const [editing, setEditing] = useState(null);
-  const [deleting, setDeleting] = useState(null);
   const [tagging, setTagging] = useState(null); // { item, prompt }
 
   // Home asks us to open the tags popup for a just-added TikTok/Instagram we could not read
@@ -178,15 +181,16 @@ export function ItemList({ items, groupByTopic, prep, onStudy, onChanged, askTag
     onChanged();
   }
 
-  async function confirmDelete() {
-    await api(`/items/${deleting.id}`, { method: "DELETE" });
-    setDeleting(null);
-    onChanged();
+  // no "are you sure?": the material goes at once and the toast offers "Undo"
+  const [deleteError, setDeleteError] = useState("");
+  async function remove(item) {
+    setDeleteError("");
+    try { await deleteWithUndo(item, t); } catch (err) { setDeleteError(err.message); }
   }
 
   const card = (i) => (
     <ItemCard key={i.id} item={i} showTopic={!groupByTopic && !prep} prep={prep} onStudy={onStudy} onNote={saveNote}
-      onEdit={setEditing} onDelete={setDeleting} onRetry={retry}
+      onEdit={setEditing} onDelete={remove} onRetry={retry}
       onTags={(item, prompt) => setTagging({ item, prompt })} />
   );
 
@@ -218,17 +222,13 @@ export function ItemList({ items, groupByTopic, prep, onStudy, onChanged, askTag
 
   return (
     <>
+      {deleteError && <p className="error">{deleteError}</p>}
       {body}
       {editing && (
         <TopicDialog current={editing.topic} onConfirm={saveTopic} onCancel={() => setEditing(null)} />
       )}
       {tagging && (
         <EditItemDialog item={tagging.item} prompt={tagging.prompt} onSave={saveEdit} onCancel={() => setTagging(null)} />
-      )}
-      {deleting && (
-        <ConfirmDialog title={t("delete.title")} danger confirmLabel={t("delete.confirm")}
-          message={<>{t("delete.before")}<b>{deleting.title}</b>{t("delete.after")}</>}
-          onConfirm={confirmDelete} onCancel={() => setDeleting(null)} />
       )}
     </>
   );

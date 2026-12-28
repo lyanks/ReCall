@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useT } from "../i18n.jsx";
 import { Icon } from "./Icons.jsx";
 
-export function SearchBar({ onSearch, placeholder }) {
+export function SearchBar({ onSearch, placeholder, initial = "" }) {
   const t = useT();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initial);
   return (
     <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) onSearch(q.trim()); }}>
       <Icon name="search" />

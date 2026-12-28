@@ -3,15 +3,16 @@ Runs as a background job."""
 
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..ai.adapters import NoLLM
 from ..ai.ports import LLMClient
 from ..files import extract as file_formats
 from ..files.ports import FileStore
-from ..library.models import Item, content_unknown, expire_stuck, is_upload
-from .ports import ContentExtractor, Extracted, TopicClassifier
+from ..library.models import ALIVE, Item, content_unknown, expire_stuck, is_upload, purge_deleted
+from .ports import ContentExtractor, Extracted, TopicClassifier, TopicExample
+from .topics import TEXT_CHARS
 
 log = logging.getLogger(__name__)
 
@@ -19,6 +20,8 @@ UNSORTED = "Unsorted"
 # The AI digest sees at most this much text (~3-4k tokens, roughly 6-8 pages), whatever the file's length.
 # Search still uses the whole extracted text, which costs no tokens.
 AI_INPUT_CHARS = 12_000
+# the automatic topic learns from this many of the user's newest filed materials
+LEARN_FROM = 400
 
 
 class IngestionService:
@@ -51,7 +54,7 @@ class IngestionService:
                 if is_upload(item) and item.source_type == "image":
                     item.image_url = item.url  # the uploaded photo is its own preview
                 if not keep_topic:
-                    item.topic = self.classifier.classify(ex.title, ex.text)
+                    item.topic = self.classifier.classify(ex.title, ex.text, self.examples(db, item))
             except Exception:
                 log.exception("ingestion failed for item %s", item_id)
                 item.status, item.processing_since = "failed", None
@@ -71,6 +74,16 @@ class IngestionService:
         finally:
             db.close()
 
+    def examples(self, db: Session, item: Item) -> list[TopicExample]:
+        """What the user has already filed, for the automatic topic to learn from."""
+        rows = db.execute(
+            select(Item.topic, Item.title, Item.tags, Item.note, Item.keywords, func.substr(Item.text, 1, TEXT_CHARS))
+            .where(Item.owner_id == item.owner_id, Item.id != item.id, ALIVE, Item.topic != UNSORTED,
+                   Item.status == "ready")
+            .order_by(Item.created_at.desc(), Item.id.desc()).limit(LEARN_FROM)).all()
+        return [TopicExample(topic, " ".join([title or "", " ".join(tags or []), note or "", keywords or "", text or ""]))
+                for topic, title, tags, note, keywords, text in rows]
+
     def _extract(self, item: Item) -> Extracted:
         if not is_upload(item):
             return self._extractor_for(item.url).extract(item.url)
@@ -84,7 +97,7 @@ class IngestionService:
         if not self.llm.enabled or content_unknown(item):  # nothing to summarise: the user adds key phrases
             return
         try:
-            topics = db.scalars(select(Item.topic).where(Item.owner_id == item.owner_id).distinct()).all()
+            topics = db.scalars(select(Item.topic).where(Item.owner_id == item.owner_id, ALIVE).distinct()).all()
             text, url, image = item.text or "", item.url, None
             if len(text) > AI_INPUT_CHARS:
                 text = text[:AI_INPUT_CHARS] + "\n[first part of a longer document]"
@@ -116,8 +129,9 @@ class IngestionService:
         db: Session = self.session_factory()
         try:
             expire_stuck(db)
+            purge_deleted(db)  # deletes whose "Undo" time ran out while the server was asleep
             db.commit()
-            rows = db.execute(select(Item.id, Item.topic).where(Item.status == "processing")
+            rows = db.execute(select(Item.id, Item.topic).where(Item.status == "processing", ALIVE)
                               .order_by(Item.id)).all()
             return [(item_id, topic != UNSORTED) for item_id, topic in rows]
         except Exception:
@@ -132,7 +146,7 @@ class IngestionService:
             return
         db: Session = self.session_factory()
         try:
-            items = db.scalars(select(Item).where(Item.status == "ready", Item.keywords == "")
+            items = db.scalars(select(Item).where(Item.status == "ready", Item.keywords == "", ALIVE)
                                .order_by(Item.id.desc()).limit(limit)).all()
             for item in items:
                 self._digest(db, item, may_set_topic=False)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api.js";
+import { useOnChanged } from "./toast.jsx";
 
 // While a card is processing: ask every 1.5 s, then slower (up to every 10 s). The server turns a card whose job
 // was lost into "failed" after 10 minutes, so polling ends; the cap below is only a safety net.
@@ -40,6 +41,7 @@ export function useItems({ q = "", limit, topic } = {}) {
 
   // after the user adds or changes something, check quickly again
   const reload = useCallback(() => { poll.current = null; return load(); }, [load]);
+  useOnChanged(reload); // e.g. "Undo" on a deleted material, pressed after leaving the page it was on
 
   return { items, setItems, error, reload };
 }

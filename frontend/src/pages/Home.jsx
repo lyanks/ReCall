@@ -6,8 +6,10 @@ import { SearchBar } from "../components/SearchBar.jsx";
 import { TopicDialog } from "../components/TopicDialog.jsx";
 import { useT } from "../i18n.jsx";
 import { loadPrefs } from "../prefs.js";
-import { go } from "../router.js";
+import { useAiEnabled } from "../aiStatus.js";
+import { go, withQuery } from "../router.js";
 import { takeShare } from "../share.js";
+import { itemHref } from "../itemActions.js";
 import { useItems } from "../useItems.js";
 
 const SUPPORTED = ["youtube", "tiktok", "instagram", "web", "pdf", "doc", "image"];
@@ -75,6 +77,23 @@ function useFileDrop(onFiles) {
   return dragging;
 }
 
+/** "This link is already in topic X": open the saved one, or save it again anyway. */
+function DuplicateNote({ item, onAnyway, busy }) {
+  const t = useT();
+  return (
+    <div className="dup-note" role="alert">
+      <p>
+        {t("dup.before")}<b>{t.topic(item.topic)}</b>{t("dup.after")}
+        <span className="dup-title">{item.title || item.url}</span>
+      </p>
+      <div className="dup-actions">
+        <a className="btn primary" href={itemHref(item)}>{t("dup.open")}</a>
+        {onAnyway && <button type="button" disabled={busy} onClick={onAnyway}>{t("dup.anyway")}</button>}
+      </div>
+    </div>
+  );
+}
+
 function AddLink({ onAdded }) {
   const t = useT();
   const [url, setUrl] = useState("");
@@ -83,20 +102,23 @@ function AddLink({ onAdded }) {
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(""); // progress text while files upload
   const [error, setError] = useState("");
+  const [dup, setDup] = useState(null); // the material that already has this link
   const picker = useRef(null);
 
-  async function add(e) {
-    e.preventDefault();
+  async function add(e, allowDuplicate = false) {
+    e?.preventDefault();
     setBusy(true);
     setError("");
+    setDup(null);
     try {
-      const item = await api("/items", { method: "POST", body: { url, topic: topic || null } });
+      const item = await api("/items", { method: "POST", body: { url, topic: topic || null, allow_duplicate: allowDuplicate } });
       setUrl("");
       setTopic("");
       setAdded((n) => n + 1);
       onAdded(item);
     } catch (err) {
-      setError(err.message);
+      if (err.code === "duplicate" && err.data?.item) setDup(err.data.item);
+      else setError(err.message);
     } finally {
       setBusy(false);
     }
@@ -137,7 +159,7 @@ function AddLink({ onAdded }) {
         <label className="field-icon">
           <Icon name="link" />
           <input type="url" required aria-label={t("home.linkLabel")} placeholder={t("home.linkPlaceholder")}
-            value={url} onChange={(e) => setUrl(e.target.value)} />
+            value={url} onChange={(e) => { setUrl(e.target.value); setDup(null); }} />
         </label>
         <button className="primary" disabled={busy}><Icon name="plus" size={18} />{busy ? t("home.adding") : t("home.add")}</button>
       </form>
@@ -155,6 +177,7 @@ function AddLink({ onAdded }) {
         <input ref={picker} type="file" accept={ACCEPT} multiple hidden
           onChange={(e) => { const files = [...e.target.files]; e.target.value = ""; if (files.length) uploadFiles(files); }} />
       </div>
+      {dup && <DuplicateNote item={dup} onAnyway={() => add(null, true)} busy={busy} />}
       {uploading && <p className="upload-status" role="status">{uploading}</p>}
       <TopicChooser value={topic} onChange={setTopic} refreshKey={added} />
       {error && <p className="error">{error}</p>}
@@ -186,9 +209,9 @@ export function SearchResults({ q, onBack, backLabel }) {
   );
 }
 
-export function Home({ user }) {
+export function Home({ user, q }) {
   const t = useT();
-  const [q, setQ] = useState("");
+  const ai = useAiEnabled();
   const recentCount = loadPrefs().recentCount;
   const { items, error, reload } = useItems({ limit: recentCount });
   // the link just added: once it is processed, ask for tags if we could not read it
@@ -214,7 +237,8 @@ export function Home({ user }) {
     setShared({ state: "saving" });
     api("/items", { method: "POST", body: { url: s.url, topic: null } })
       .then((item) => { setShared({ state: "saved" }); onAddedRef.current(item); })
-      .catch((err) => setShared({ state: "error", msg: err.message }));
+      .catch((err) => setShared(err.code === "duplicate" && err.data?.item
+        ? { state: "duplicate", item: err.data.item } : { state: "error", msg: err.message }));
   }, []);
 
   return (
@@ -223,16 +247,21 @@ export function Home({ user }) {
       <p className="page-sub">{t("tagline")}</p>
       {shared && (
         <p className={`card share-note ${shared.state}`} role="status">
-          <span>{t(`share.${shared.state}`)}{shared.msg ? `: ${shared.msg}` : ""}</span>
+          {shared.item
+            ? <span>{t("dup.before")}<b>{t.topic(shared.item.topic)}</b>{t("dup.after")}{" "}
+                <a href={itemHref(shared.item)}>{t("dup.open")}</a></span>
+            : <span>{t(`share.${shared.state}`)}{shared.msg ? `: ${shared.msg}` : ""}</span>}
           {shared.state !== "saving" && (
             <button type="button" className="icon-btn" aria-label={t("share.close")} onClick={() => setShared(null)}>×</button>
           )}
         </p>
       )}
       <AddLink onAdded={onAdded} />
-      <SearchBar key={q ? "s" : "h"} onSearch={setQ} placeholder={t("home.searchPlaceholder")} />
+      {/* without AI the search goes by words, so the hint doesn't promise search by meaning */}
+      <SearchBar key={q} initial={q} onSearch={(text) => go(withQuery("/", text))}
+        placeholder={t(ai ? "home.searchPlaceholder" : "home.searchPlaceholderWords")} />
       {q ? (
-        <SearchResults q={q} onBack={() => setQ("")} backLabel={t("home.back")} />
+        <SearchResults q={q} onBack={() => go("/")} backLabel={t("home.back")} />
       ) : (
         <>
           <div className="section-head">

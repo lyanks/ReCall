@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text, update
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text, delete, select, update
 from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,6 +40,27 @@ class Item(Base):
     processing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True,
                                                               default=lambda: datetime.now(timezone.utc))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    # deleted, but kept for UNDO_WINDOW so "Undo" can bring it back; hidden everywhere meanwhile (see purge_deleted)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+
+
+# Every query for what the user sees filters with this: a deleted item waiting for "Undo" is gone for them.
+ALIVE = Item.deleted_at.is_(None)
+# How long a deleted item (and its file) can still be restored. The UI offers "Undo" for a few seconds;
+# the server waits longer, so a slow phone or a lost reply never loses the undo.
+UNDO_WINDOW = timedelta(minutes=10)
+
+
+def purge_deleted(db) -> int:
+    """Remove for good the items deleted more than UNDO_WINDOW ago, with their uploaded files. Returns how many."""
+    from ..files.models import StoredFile  # files depend on library, not the other way round
+
+    cutoff = datetime.now(timezone.utc) - UNDO_WINDOW
+    ids = db.scalars(select(Item.id).where(Item.deleted_at.is_not(None), Item.deleted_at < cutoff)).all()
+    if ids:
+        db.execute(delete(StoredFile).where(StoredFile.item_id.in_(ids)))
+        db.execute(delete(Item).where(Item.id.in_(ids)))
+    return len(ids)
 
 
 # A job takes seconds (the slowest path, the AI with its retries, stays under ~4 min). An item still
@@ -50,7 +71,7 @@ STUCK_AFTER = timedelta(minutes=10)
 def expire_stuck(db, owner_id: int | None = None) -> int:
     """Mark items whose job has run longer than STUCK_AFTER as failed. Returns how many."""
     cutoff = datetime.now(timezone.utc) - STUCK_AFTER
-    stmt = (update(Item).where(Item.status == "processing", Item.processing_since < cutoff)
+    stmt = (update(Item).where(Item.status == "processing", Item.processing_since < cutoff, ALIVE)
             .values(status="failed", processing_since=None))
     if owner_id is not None:
         stmt = stmt.where(Item.owner_id == owner_id)
