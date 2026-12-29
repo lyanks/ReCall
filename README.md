@@ -27,8 +27,7 @@ ReCall is a web app for UCU students preparing for exams. A student drops a link
 - **File upload:** drag a file onto the page or pick one (PDF, DOCX, PPTX, TXT, MD, PNG/JPG/WebP). Text is extracted in the background and the file opens again from its card. Limits so a 1000-page file cannot burn tokens: up to 10 MB per file (photos 5 MB), only the first 30 PDF pages / 60 slides are read, **the AI sees only the first 12,000 characters (≈ 8 pages, ~3–4k tokens)** while keyword search uses all the extracted text, 30 uploads a day and 100 MB of files per account. Photos of notes go to Claude as an image.
 - Edit an item's title; cards show a preview image where the page or video has one.
 - **Own notes** on any material ("the key part is at 12:00", "was in the exam"), written on the card or in the edit dialog. Keyword search finds them like key phrases.
-- **Exam prep mode** inside a topic (no AI needed): the topic becomes a review plan, "review" first, then "not learned yet", then "learned", with a progress bar on the topic and on its library tile, and "start over" to clear the marks.
-- **Review reminders** (no AI needed): a material marked "review" comes back 1, 3 and 7 days later (calendar days, Kyiv time) in a **"Review today"** block on Home, with "Reviewed" and "Learned" buttons. Linked Telegram users also get one reminder message a day.
+- Exam prep mode (a review plan per topic) and the 1-3-7 day review reminders (the "Review today" block on Home and the daily Telegram message) were removed in v0.11.1: ReCall is about saving materials and finding them later by rough words, not about studying. Their data stays in the database (`items.study`, `studied_at`, `review_done`, `review_sent`, `telegram_links.reminders`), so this can be undone.
 - **Telegram bot** (optional, needs `TELEGRAM_BOT_TOKEN`): link the account in Settings with a one-time code, then forward or send links to the bot; each is saved like a pasted link and the bot answers with its topic. See [Telegram bot](#telegram-bot) for set-up.
 - Usage events (sign-up, sign-in, add, search) for the validation metrics in the feedback report.
 
@@ -40,7 +39,6 @@ The bot lives in the same server: Telegram calls `POST /api/telegram/webhook` wi
 
 - **Set-up:** create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`), put its token into Render → Environment as `TELEGRAM_BOT_TOKEN` (never into the repository or a chat). On start-up the server registers its webhook at `RENDER_EXTERNAL_URL` (or `PUBLIC_URL`) itself.
 - **Security:** webhook calls must carry Telegram's `X-Telegram-Bot-Api-Secret-Token`, a secret derived from the token; link codes are 8 characters, valid 15 minutes, work once and are stored only as SHA-256; every `update_id` is recorded, so a retried delivery never saves a link twice.
-- **Daily reminders:** the scheduled workflow `.github/workflows/reminders.yml` calls `POST /api/reminders/run` at 09:00 Kyiv time with the header `X-Cron-Secret`. Set the same random value as `REMINDERS_SECRET` on Render and as a GitHub Actions secret. A material is reminded about once per review day, so repeated calls send nothing new.
 
 ## Architecture
 

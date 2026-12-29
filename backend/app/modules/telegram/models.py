@@ -15,6 +15,7 @@ class TelegramLink(Base):
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     chat_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True)
+    # review reminders on/off; reminders were removed in v0.11.1, the column stays so that can be undone
     reminders: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

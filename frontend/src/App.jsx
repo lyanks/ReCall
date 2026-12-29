@@ -97,8 +97,7 @@ function Shell({ user, setUser }) {
   let page;
   if (path === "/library") page = <Library q={q} />;
   else if (path.startsWith("/library/")) {
-    // #/library/<topic>?prep = exam prep mode
-    page = <Library key={path} topic={decodeURIComponent(path.slice(9))} prep={params.has("prep")} />;
+    page = <Library key={path} topic={decodeURIComponent(path.slice(9))} />;
   }
   else if (/^\/item\/\d+$/.test(path)) page = <ItemPage key={path} id={path.slice(6)} />;
   else if (path === "/profile") page = <Profile user={user} />;

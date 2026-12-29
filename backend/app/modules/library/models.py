@@ -34,11 +34,10 @@ class Item(Base):
     tags: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     # the user's own free-text note ("важливе на 12-й хвилині", "було на екзамені"); searchable like tags
     note: Mapped[str] = mapped_column(Text, default="", server_default="")
-    # exam prep mark: "" (not yet) | "review" (go over it again) | "learned"
+    # Exam prep marks ("" | "review" | "learned") and the 1-3-7 day review reminders were removed in v0.11.1:
+    # ReCall is about saving and finding, not studying. The columns stay, with their data, so that can be undone.
     study: Mapped[str] = mapped_column(String(12), default="", server_default="")
     studied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # review reminders (1, 3, 7 days after the "review" mark, see reminders/schedule.py):
-    # how many of those days the user has already gone over it, and how many a reminder was sent for
     review_done: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     review_sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     status: Mapped[str] = mapped_column(String(20), default="processing")  # processing | ready | failed

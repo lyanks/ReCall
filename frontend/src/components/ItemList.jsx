@@ -60,27 +60,7 @@ export function Note({ item, editing, onEditing, onSave }) {
   );
 }
 
-/** Exam prep marks on a card: "learned" and "review"; pressing the active one clears it. */
-export function StudyButtons({ item, onStudy }) {
-  const t = useT();
-  const mark = (value, icon, label) => {
-    const on = item.study === value;
-    return (
-      <button type="button" className={`study-btn study-${value}${on ? " active" : ""}`} aria-pressed={on}
-        title={on ? t("prep.undo") : label} onClick={() => onStudy(item, on ? "new" : value)}>
-        <Icon name={icon} size={16} />{label}
-      </button>
-    );
-  };
-  return (
-    <div className="study-row">
-      {mark("learned", "check", t("prep.learned"))}
-      {mark("review", "repeat", t("prep.review"))}
-    </div>
-  );
-}
-
-function ItemCard({ item, showTopic, prep, onEdit, onTags, onDelete, onRetry, onNote, onStudy }) {
+function ItemCard({ item, showTopic, onEdit, onTags, onDelete, onRetry, onNote }) {
   const t = useT();
   const [noting, setNoting] = useState(false);
   // AI key topics: English ones in the English interface when we have them
@@ -88,7 +68,7 @@ function ItemCard({ item, showTopic, prep, onEdit, onTags, onDelete, onRetry, on
   // AI summary in the interface language; fall back to the other language if only one exists
   const summary = t.lang === "en" ? item.summary_en || item.summary : item.summary || item.summary_en;
   return (
-    <article className={`card item${prep ? ` prep study-${item.study || "new"}` : ""}`}>
+    <article className="card item">
       <Thumb item={item} />
       <div className="item-body">
         {/* the title opens the material's own page; the source opens from the "↗" link below */}
@@ -99,9 +79,6 @@ function ItemCard({ item, showTopic, prep, onEdit, onTags, onDelete, onRetry, on
           <a className="src-link" href={item.url} target="_blank" rel="noreferrer" title={item.url}>
             <Icon name="external" size={13} />{t("item.open")}
           </a>
-          {!prep && item.study && item.study !== "new" && (
-            <span className={`study-chip study-${item.study}`}>{t(`prep.${item.study}`)}</span>
-          )}
           {item.status === "processing" && <span className="status processing">{t("item.processing")}</span>}
           {item.status === "failed" && !item.tags?.length && <span className="error status">{t("item.failed")}</span>}
           {item.status === "failed" && (
@@ -125,7 +102,6 @@ function ItemCard({ item, showTopic, prep, onEdit, onTags, onDelete, onRetry, on
           <div className="tags">{keyTopics.map((k) => <span key={k} className="tag">{k}</span>)}</div>
         )}
         <Note item={item} editing={noting} onEditing={setNoting} onSave={(note) => onNote(item, note)} />
-        {prep && <StudyButtons item={item} onStudy={onStudy} />}
       </div>
       <div className="actions">
         {!item.note && !noting && (
@@ -147,9 +123,8 @@ function ItemCard({ item, showTopic, prep, onEdit, onTags, onDelete, onRetry, on
   );
 }
 
-/** Items with rename-topic and delete (with confirmation). groupByTopic = library view.
- *  prep = exam prep mode: each card gets "learned" / "review" buttons; onStudy(item, mark) changes the mark. */
-export function ItemList({ items, groupByTopic, prep, onStudy, onChanged, askTagsFor, onAsked }) {
+/** Items with rename-topic and delete (with undo). groupByTopic = library view. */
+export function ItemList({ items, groupByTopic, onChanged, askTagsFor, onAsked }) {
   const t = useT();
   const [editing, setEditing] = useState(null);
   const [tagging, setTagging] = useState(null); // { item, prompt }
@@ -189,26 +164,13 @@ export function ItemList({ items, groupByTopic, prep, onStudy, onChanged, askTag
   }
 
   const card = (i) => (
-    <ItemCard key={i.id} item={i} showTopic={!groupByTopic && !prep} prep={prep} onStudy={onStudy} onNote={saveNote}
+    <ItemCard key={i.id} item={i} showTopic={!groupByTopic} onNote={saveNote}
       onEdit={setEditing} onDelete={remove} onRetry={retry}
       onTags={(item, prompt) => setTagging({ item, prompt })} />
   );
 
   let body;
-  if (prep) {
-    // the review plan: what to go over again first, then what is new, then what is done
-    body = ["review", "new", "learned"].map((g) => {
-      // oldest first inside a group: lectures are usually saved in the order they were given
-      const list = items.filter((i) => (i.study || "new") === g)
-        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id - b.id);
-      return list.length > 0 && (
-        <section key={g} className={`prep-group prep-${g}`}>
-          <h2>{t(`prep.group.${g}`)} <span className="muted">({list.length})</span></h2>
-          <div className="item-list">{list.map(card)}</div>
-        </section>
-      );
-    });
-  } else if (groupByTopic) {
+  if (groupByTopic) {
     const groups = items.reduce((acc, i) => ((acc[i.topic] ||= []).push(i), acc), {});
     body = Object.entries(groups).sort(([a], [b]) => a.localeCompare(b)).map(([topic, list]) => (
       <section key={topic}>

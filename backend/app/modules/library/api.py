@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, HttpUrl, StringConstraints
@@ -34,7 +34,6 @@ class ItemUpdate(BaseModel):
     topic: str | None = Field(None, min_length=1, max_length=120)
     tags: list[Tag] | None = Field(None, max_length=15)
     note: str | None = Field(None, max_length=NOTE_MAX, description="The user's own note; empty removes it")
-    study: Literal["new", "review", "learned"] | None = Field(None, description="Exam prep mark")
 
 
 def needs_tags(item: Item) -> bool:
@@ -62,7 +61,6 @@ class ItemOut(BaseModel):
     tags: list[str] = []
     needs_tags: bool = False
     note: str = ""
-    study: str = "new"  # new | review | learned
     created_at: datetime
 
 
@@ -82,8 +80,7 @@ def to_out(item: Item, snippet: str | None = None) -> ItemOut:
                    topic=item.topic, status=item.status, snippet=snippet, summary=item.summary or "",
                    summary_en=item.summary_en or "", key_topics=item.key_topics or [], tags=item.tags or [],
                    key_topics_en=item.key_topics_en or [], image_url=item.image_url or "",
-                   needs_tags=needs_tags(item), note=item.note or "", study=item.study or "new",
-                   created_at=item.created_at)
+                   needs_tags=needs_tags(item), note=item.note or "", created_at=item.created_at)
 
 
 @router.post("", response_model=ItemOut, status_code=status.HTTP_202_ACCEPTED,
@@ -109,8 +106,6 @@ class TopicOut(BaseModel):
     count: int
     sources: dict[str, int]
     latest: datetime
-    learned: int = 0  # exam prep progress
-    review: int = 0
 
 
 topics_router = APIRouter(prefix="/topics", tags=["library"])
@@ -129,25 +124,11 @@ def list_topics(user: User = Depends(current_user), db: Session = Depends(get_db
         t.count += count
         t.sources[source] = count
         t.latest = max(t.latest, latest)
-    marks = db.execute(
-        select(Item.topic, Item.study, func.count())
-        .where(Item.owner_id == user.id, ALIVE, Item.study.in_(("learned", "review"))).group_by(Item.topic, Item.study)
-    ).all()
-    for name, study, count in marks:
-        setattr(topics[name], study, count)
     return sorted(topics.values(), key=lambda t: (-t.count, t.name.lower()))
 
 
 class TopicRef(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-
-
-@topics_router.post("/study/reset", status_code=status.HTTP_204_NO_CONTENT)
-def reset_study(body: TopicRef, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Start the topic's exam prep over: clears every "learned" / "review" mark in it."""
-    db.execute(update(Item).where(Item.owner_id == user.id, Item.topic == body.name)
-               .values(study="", studied_at=None, review_done=0, review_sent=0))
-    db.commit()
 
 
 UNSORTED = "Unsorted"
@@ -267,10 +248,6 @@ def update_item(item_id: int, body: ItemUpdate, request: Request, user: User = D
         # keep the user's line breaks, drop trailing spaces and runs of blank lines
         lines = [ln.rstrip() for ln in body.note.strip().splitlines()]
         item.note = "\n".join(ln for n, ln in enumerate(lines) if ln or (n and lines[n - 1]))
-    if body.study is not None:
-        item.study = "" if body.study == "new" else body.study
-        item.studied_at = None if body.study == "new" else datetime.now(timezone.utc)
-        item.review_done = item.review_sent = 0  # a new mark starts the 1-3-7 day reminders over
     db.commit()
     return to_out(item)
 

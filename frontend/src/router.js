@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 // Tiny hash router: #/, #/library, #/library/<topic>, #/item/<id>, #/profile, #/settings.
 // A query after "?" keeps page state in the address, so Back and reload return to it:
-// #/?q=<search>, #/library?q=<search>, #/library/<topic>?prep.
+// #/?q=<search>, #/library?q=<search>.
 export function useRoute() {
   const read = () => window.location.hash.replace(/^#/, "") || "/";
   const [route, setRoute] = useState(read);

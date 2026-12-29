@@ -31,10 +31,3 @@ variable "telegram_bot_token" {
   default     = ""
   sensitive   = true
 }
-
-variable "reminders_secret" {
-  description = "Shared with the GitHub secret REMINDERS_SECRET; lets the daily job send review reminders. Empty = off."
-  type        = string
-  default     = ""
-  sensitive   = true
-}
