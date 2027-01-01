@@ -23,12 +23,6 @@ function TopicGrid({ topics }) {
             <span className="topic-num" aria-hidden="true">{x.count}</span>
           </span>
           <span className="topic-count">{t.n(x.count, "n.items")}</span>
-          {x.learned + x.review > 0 && (
-            <span className="tile-progress" title={t("prep.tile", { done: x.learned, total: x.count })}>
-              <ProgressBar total={x.count} learned={x.learned} review={x.review} />
-              <span className="muted small">{t("prep.tile", { done: x.learned, total: x.count })}</span>
-            </span>
-          )}
           <span className="topic-foot">
             <span className="src-badges" aria-label={`${t("library.sources")}: ${Object.keys(x.sources).map((s) => t.sources(s)).join(", ")}`}>
               {Object.keys(x.sources).map((s) => (
@@ -39,38 +33,6 @@ function TopicGrid({ topics }) {
           </span>
         </a>
       ))}
-    </div>
-  );
-}
-
-/** Learned (solid) and to-review (highlighter) parts of a topic. */
-function ProgressBar({ total, learned, review }) {
-  const pct = (n) => `${total ? (100 * n) / total : 0}%`;
-  return (
-    <span className="progress" role="img" aria-hidden="true">
-      <span className="progress-learned" style={{ width: pct(learned) }} />
-      <span className="progress-review" style={{ width: pct(review) }} />
-    </span>
-  );
-}
-
-/** Exam prep header: how much of the topic is learned, and a way to start over. */
-function PrepSummary({ items, onReset }) {
-  const t = useT();
-  const count = (s) => items.filter((i) => (i.study || "new") === s).length;
-  const learned = count("learned"), review = count("review"), todo = count("new");
-  return (
-    <div className="card prep-summary">
-      <div className="prep-numbers">
-        <strong>{t("prep.progress", { done: learned, total: items.length })}</strong>
-        <span className="muted">{learned === items.length ? t("prep.allDone")
-          : [review && t("prep.toReview", { n: review }), todo && t("prep.todo", { n: todo })].filter(Boolean).join(" · ")}</span>
-      </div>
-      <span className="prep-bar"><ProgressBar total={items.length} learned={learned} review={review} /></span>
-      <div className="prep-foot">
-        <span className="muted small">{t("prep.hint")}</span>
-        {learned + review > 0 && <button className="ghost" onClick={onReset}><Icon name="repeat" size={16} />{t("prep.reset")}</button>}
-      </div>
     </div>
   );
 }
@@ -166,32 +128,11 @@ function TopicTools({ topic, count }) {
   );
 }
 
-function TopicView({ topic, prep }) {
+function TopicView({ topic }) {
   const t = useT();
-  const { items, setItems, error, reload } = useItems({ topic });
-  const [resetting, setResetting] = useState(false);
-  const [studyError, setStudyError] = useState("");
-  const base = `/library/${encodeURIComponent(topic)}`;
+  const { items, error, reload } = useItems({ topic });
   // after moving the last item out of this topic, go back to the grid
   useEffect(() => { if (items && items.length === 0) go("/library"); }, [items]);
-
-  // marks show at once; the server's answer (or a reload after an error) settles it
-  async function study(item, mark) {
-    setStudyError("");
-    setItems((list) => list.map((i) => (i.id === item.id ? { ...i, study: mark } : i)));
-    try {
-      await api(`/items/${item.id}`, { method: "PATCH", body: { study: mark } });
-    } catch (err) {
-      setStudyError(err.message);
-      reload();
-    }
-  }
-
-  async function reset() {
-    await api("/topics/study/reset", { method: "POST", body: { name: topic } });
-    setResetting(false);
-    reload();
-  }
 
   return (
     <>
@@ -200,27 +141,13 @@ function TopicView({ topic, prep }) {
       </div>
       <h1 className="page-title">{t.topic(topic)} {items && <span className="muted">({items.length})</span>}</h1>
       {items?.length > 0 && <TopicTools topic={topic} count={items.length} />}
-      <div className="segmented view-switch" role="radiogroup" aria-label={t("prep.mode")}>
-        <button role="radio" aria-checked={!prep} className={prep ? "" : "active"} onClick={() => go(base)}>
-          {t("prep.all")}
-        </button>
-        <button role="radio" aria-checked={prep} className={prep ? "active" : ""} onClick={() => go(`${base}?prep`)}>
-          <Icon name="target" size={16} />{t("prep.mode")}
-        </button>
-      </div>
       {error && <p className="error">{error}</p>}
-      {studyError && <p className="error">{studyError}</p>}
-      {prep && items?.length > 0 && <PrepSummary items={items} onReset={() => setResetting(true)} />}
-      {items && <ItemList items={items} prep={prep} onStudy={study} onChanged={reload} />}
-      {resetting && (
-        <ConfirmDialog title={t("prep.resetTitle")} message={t("prep.resetText")} confirmLabel={t("prep.resetConfirm")}
-          onConfirm={reset} onCancel={() => setResetting(false)} />
-      )}
+      {items && <ItemList items={items} onChanged={reload} />}
     </>
   );
 }
 
-export function Library({ topic, prep, q = "" }) {
+export function Library({ topic, q = "" }) {
   const t = useT();
   const [topics, setTopics] = useState(null);
   const [error, setError] = useState("");
@@ -228,7 +155,7 @@ export function Library({ topic, prep, q = "" }) {
   useEffect(() => { if (!topic && !q) loadTopics(); }, [topic, q]);
   useOnChanged(useCallback(() => { if (!topic) loadTopics(); }, [topic]));
 
-  if (topic) return <TopicView topic={topic} prep={prep} />;
+  if (topic) return <TopicView topic={topic} />;
   const total = topics?.reduce((n, t) => n + t.count, 0);
 
   return (

@@ -84,17 +84,17 @@ def test_rename_merge_and_delete_topic():
     u = h("topicmgmt@ucu.edu.ua")
     a = add(u, "https://example.com/t1", topic="Алгоритми").json()
     b = add(u, "https://example.com/t2", topic="алгоритми і структури").json()
-    client.patch(f"/api/items/{a['id']}", json={"study": "learned", "note": "важливо"}, headers=u)
+    client.patch(f"/api/items/{a['id']}", json={"note": "важливо"}, headers=u)
 
     r = client.post("/api/topics/rename", json={"name": "Алгоритми", "to": "  АСД  "}, headers=u).json()
     assert r == {"name": "АСД", "moved": 1}
     got = client.get(f"/api/items/{a['id']}", headers=u).json()
-    assert got["topic"] == "АСД" and got["study"] == "learned" and got["note"] == "важливо"
+    assert got["topic"] == "АСД" and got["note"] == "важливо"
 
     # renaming to a name that exists (any case) merges the two topics
     r = client.post("/api/topics/rename", json={"name": "алгоритми і структури", "to": "асд"}, headers=u).json()
     assert r == {"name": "АСД", "moved": 1}
-    assert [(t["name"], t["count"], t["learned"]) for t in client.get("/api/topics", headers=u).json()] == [("АСД", 2, 1)]
+    assert [(t["name"], t["count"]) for t in client.get("/api/topics", headers=u).json()] == [("АСД", 2)]
 
     # deleting a topic keeps its materials: they go to Unsorted
     r = client.post("/api/topics/delete", json={"name": "АСД"}, headers=u).json()

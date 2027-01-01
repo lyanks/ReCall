@@ -30,8 +30,7 @@ resource "render_web_service" "app" {
       AUTH_PROVIDER       = { value = "firebase" }
       FIREBASE_PROJECT_ID = { value = var.firebase_project_id }
     },
-    # optional: Telegram bot and its daily review reminders (see README, "Telegram bot")
+    # optional: Telegram bot (see README, "Telegram bot")
     var.telegram_bot_token == "" ? {} : { TELEGRAM_BOT_TOKEN = { value = var.telegram_bot_token } },
-    var.reminders_secret == "" ? {} : { REMINDERS_SECRET = { value = var.reminders_secret } },
   )
 }

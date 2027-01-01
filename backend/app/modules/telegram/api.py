@@ -22,7 +22,6 @@ def _bot(request: Request) -> TelegramBot:
 class TelegramStatus(BaseModel):
     enabled: bool          # the server has a bot token
     linked: bool = False
-    reminders: bool = True
     bot: str = ""          # @username without the @
 
 
@@ -32,8 +31,7 @@ def status_(request: Request, user: User = Depends(current_user), db: Session = 
     if not bot.enabled:
         return TelegramStatus(enabled=False)
     link = db.get(TelegramLink, user.id)
-    return TelegramStatus(enabled=True, linked=link is not None, reminders=link.reminders if link else True,
-                          bot=bot.username())
+    return TelegramStatus(enabled=True, linked=link is not None, bot=bot.username())
 
 
 class LinkCode(BaseModel):
@@ -52,21 +50,6 @@ def new_code(request: Request, user: User = Depends(current_user), db: Session =
     name = bot.username()
     return LinkCode(code=code, link=f"https://t.me/{name}?start={code}" if name else "",
                     expires_in=int(CODE_TTL.total_seconds()))
-
-
-class TelegramSettings(BaseModel):
-    reminders: bool
-
-
-@router.patch("", response_model=TelegramStatus)
-def update_settings(body: TelegramSettings, request: Request, user: User = Depends(current_user),
-                    db: Session = Depends(get_db)):
-    link = db.get(TelegramLink, user.id)
-    if link is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Telegram is not linked")
-    link.reminders = body.reminders
-    db.commit()
-    return TelegramStatus(enabled=True, linked=True, reminders=link.reminders, bot=_bot(request).username())
 
 
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)

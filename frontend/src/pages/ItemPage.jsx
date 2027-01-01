@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.js";
 import { EditItemDialog } from "../components/EditItemDialog.jsx";
 import { Icon, SourceIcon } from "../components/Icons.jsx";
-import { Note, StudyButtons } from "../components/ItemList.jsx";
+import { Note } from "../components/ItemList.jsx";
 import { TopicDialog } from "../components/TopicDialog.jsx";
 import { useT } from "../i18n.jsx";
 import { deleteWithUndo } from "../itemActions.js";
@@ -11,7 +11,7 @@ import { showToast, useOnChanged } from "../toast.jsx";
 
 const TEXT_PREVIEW = 1200; // characters of the extracted text shown before "Show all"
 
-/** Everything about one material in one place: summary, extracted text, tags, note, prep mark and actions. */
+/** Everything about one material in one place: summary, extracted text, tags, note and actions. */
 export function ItemPage({ id }) {
   const t = useT();
   const [item, setItem] = useState(null);
@@ -110,11 +110,6 @@ export function ItemPage({ id }) {
       </header>
 
       {error && <p className="error">{error}</p>}
-
-      <section className="card item-section">
-        <h2>{t("prep.mode")}</h2>
-        <StudyButtons item={item} onStudy={run((_, study) => patch({ study }))} />
-      </section>
 
       <section className="card item-section">
         <div className="item-section-head">

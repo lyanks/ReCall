@@ -131,7 +131,6 @@ function TelegramBot() {
     const c = await api("/telegram/code", { method: "POST" });
     setCode({ ...c, until: Date.now() + c.expires_in * 1000 });
   });
-  const setReminders = (on) => run(async () => setState(await api("/telegram", { method: "PATCH", body: { reminders: on } })));
   const unlink = () => run(async () => { await api("/telegram", { method: "DELETE" }); await load(); });
 
   if (!state?.enabled) return null;
@@ -141,10 +140,6 @@ function TelegramBot() {
       {state.linked ? (
         <>
           <p className="ok">{t("settings.tg.linked", { bot: state.bot || "bot" })}</p>
-          <label className="check-row">
-            <input type="checkbox" checked={state.reminders} onChange={(e) => setReminders(e.target.checked)} />
-            {t("settings.tg.reminders")}
-          </label>
           <button onClick={unlink}>{t("settings.tg.unlink")}</button>
         </>
       ) : (

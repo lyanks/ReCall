@@ -11,7 +11,6 @@ import { go, withQuery } from "../router.js";
 import { takeShare } from "../share.js";
 import { itemHref } from "../itemActions.js";
 import { useItems } from "../useItems.js";
-import { notifyChanged, useOnChanged } from "../toast.jsx";
 
 const SUPPORTED = ["youtube", "tiktok", "instagram", "web", "pdf", "doc", "image"];
 
@@ -192,60 +191,6 @@ function AddLink({ onAdded }) {
   );
 }
 
-/** "Повторити сьогодні": materials marked "review" whose 1st, 3rd or 7th day has come (idea №19).
- *  Shown only when there is something to go over, so it stays out of the way otherwise. */
-function ReviewToday() {
-  const t = useT();
-  const [items, setItems] = useState([]);
-  const [busy, setBusy] = useState(0);
-  const load = useCallback(() => api("/reviews/due").then(setItems).catch(() => {}), []);
-  useEffect(() => { load(); }, [load]);
-  useOnChanged(load);
-
-  async function act(item, learned) {
-    setBusy(item.id);
-    try {
-      if (learned) await api(`/items/${item.id}`, { method: "PATCH", body: { study: "learned" } });
-      else await api(`/reviews/${item.id}/done`, { method: "POST" });
-      setItems((list) => list.filter((i) => i.id !== item.id));
-      notifyChanged();
-    } catch {
-      load();
-    } finally {
-      setBusy(0);
-    }
-  }
-
-  if (!items.length) return null;
-  return (
-    <section className="card review-today" aria-label={t("review.title")}>
-      <div className="review-head">
-        <h2 className="tight"><Icon name="repeat" size={18} /> {t("review.title")} <span className="muted">({items.length})</span></h2>
-        <p className="muted small">{t("review.hint")}</p>
-      </div>
-      <ul>
-        {items.map((item) => (
-          <li key={item.id}>
-            <a className="review-title" href={itemHref(item)}>{item.title || item.url}</a>
-            <span className="review-meta">
-              <span className="chip">{t.topic(item.topic)}</span>
-              <span className="muted small">{t("review.day", { n: item.review_day })}</span>
-            </span>
-            <span className="review-actions">
-              <button type="button" className="study-btn study-review" disabled={busy === item.id} onClick={() => act(item, false)}>
-                <Icon name="repeat" size={15} />{t("review.done")}
-              </button>
-              <button type="button" className="study-btn study-learned" disabled={busy === item.id} onClick={() => act(item, true)}>
-                <Icon name="check" size={15} />{t("review.learned")}
-              </button>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 export function SearchResults({ q, onBack, backLabel }) {
   const t = useT();
   const { items, error, reload } = useItems({ q });
@@ -319,7 +264,6 @@ export function Home({ user, q }) {
         <SearchResults q={q} onBack={() => go("/")} backLabel={t("home.back")} />
       ) : (
         <>
-          <ReviewToday />
           <div className="section-head">
             <h2>{t("home.recent")}</h2>
             <a href="#/library" onClick={(e) => { e.preventDefault(); go("/library"); }}>{t("home.allLibrary")}</a>

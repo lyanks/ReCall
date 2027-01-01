@@ -5,7 +5,6 @@ from fastapi.testclient import TestClient
 
 from app.db import SessionLocal
 from app.main import app
-from app.modules.library.models import Item
 from app.modules.telegram.models import TelegramCode, TelegramLink
 from app.modules.telegram.ports import ChatGone
 from app.modules.telegram.service import TelegramBot, code_hash, extract_urls
@@ -64,7 +63,7 @@ def link(bot, u, chat_id):
 
 
 def test_bot_off_without_token():
-    assert client.get("/api/telegram", headers=h()).json() == {"enabled": False, "linked": False, "reminders": True, "bot": ""}
+    assert client.get("/api/telegram", headers=h()).json() == {"enabled": False, "linked": False, "bot": ""}
     assert client.post("/api/telegram/code", headers=h()).status_code == 503
     assert client.post("/api/telegram/webhook", json={"update_id": 1}).status_code == 404
 
@@ -144,66 +143,31 @@ def test_extract_urls():
     assert extract_urls({"text": "javascript:alert(1) ftp://x.org"}) == []
 
 
-def test_unlink_and_reminder_toggle(bot):
+def test_unlink(bot):
     u = h("tg-unlink@ucu.edu.ua")
     link(bot, u, 901)
-    assert client.patch("/api/telegram", json={"reminders": False}, headers=u).json()["reminders"] is False
-    send(bot, 901, "/reminders")
-    assert "увімкнено" in bot.last(901)
+    assert "/reminders" not in bot.last(901) and "Повторити" not in bot.last(901)
     assert client.delete("/api/telegram", headers=u).status_code == 204
     assert client.get("/api/telegram", headers=u).json()["linked"] is False
     send(bot, 901, "https://example.com/a")
     assert "Спершу підключи" in bot.last(901)
 
 
-def _review_item(u, url, days_ago):
-    item_id = client.post("/api/items", json={"url": url}, headers=u).json()["id"]
-    client.patch(f"/api/items/{item_id}", json={"study": "review"}, headers=u)
-    with SessionLocal() as db:
-        db.get(Item, item_id).studied_at = datetime.now(timezone.utc) - timedelta(days=days_ago)
-        db.commit()
-    return item_id
-
-
-def test_daily_reminders(bot):
-    u, quiet = h("tg-rem@ucu.edu.ua"), h("tg-quiet@ucu.edu.ua")
+def test_review_reminders_are_gone(bot):
+    u = h("tg-rem@ucu.edu.ua")
     link(bot, u, 1001)
-    link(bot, quiet, 1002)
-    client.patch("/api/telegram", json={"reminders": False}, headers=quiet)
-    due = _review_item(u, "https://example.com/rem1", 1)
-    _review_item(u, "https://example.com/rem2", 0)  # marked today: not yet
-    _review_item(quiet, "https://example.com/rem3", 3)
-    bot.sent.clear()
-
-    with SessionLocal() as db:
-        assert bot.tg.send_reminders(db) == {"telegram": True, "users": 1, "items": 1}
-    [(chat, text, buttons)] = bot.sent
-    assert chat == 1001 and "Час повторити</b> (1)" in text and "день 1" in text
-    assert buttons[0][0].callback == f"done:{due}"
-    with SessionLocal() as db:  # a second run the same day sends nothing new
-        assert bot.tg.send_reminders(db)["users"] == 0
-
-    # ✅ in the message: reviewed, gone from "today" on the site too
+    assert not hasattr(bot.tg, "send_reminders")
+    assert client.post("/api/reminders/run", headers={"X-Cron-Secret": "x"}).status_code == 404
+    assert client.get("/api/reviews/due", headers=u).status_code == 404
+    # /reminders is no longer a command: without a link in it, the bot asks for one
+    send(bot, 1001, "/reminders")
+    assert "Не бачу посилання" in bot.last(1001)
+    # a ✅ on an old reminder message only stops the spinner
+    item_id = client.post("/api/items", json={"url": "https://example.com/old"}, headers=u).json()["id"]
     client.post("/api/telegram/webhook", json={"update_id": 55555, "callback_query": {
-        "id": "cb", "data": f"done:{due}", "message": {"chat": {"id": 1001}}}},
+        "id": "cb", "data": f"done:{item_id}", "message": {"chat": {"id": 1001}}}},
         headers={"X-Telegram-Bot-Api-Secret-Token": bot.tg.webhook_secret})
-    assert bot.answers == ["Записано: повторено ✅"]
-    assert client.get("/api/reviews/due", headers=u).json() == []
-    # another chat cannot press buttons for this material
-    client.post("/api/telegram/webhook", json={"update_id": 55556, "callback_query": {
-        "id": "cb2", "data": f"done:{due}", "message": {"chat": {"id": 1002}}}},
-        headers={"X-Telegram-Bot-Api-Secret-Token": bot.tg.webhook_secret})
-    assert bot.answers[-1] == "Цей матеріал уже видалено."
-
-    # day 3 comes; the user blocked the bot meanwhile: the chat is forgotten
-    with SessionLocal() as db:
-        db.get(Item, due).studied_at = datetime.now(timezone.utc) - timedelta(days=3)
-        db.commit()
-    bot.blocked.add(1001)
-    with SessionLocal() as db:
-        assert bot.tg.send_reminders(db)["users"] == 0
-    assert client.get("/api/telegram", headers=u).json()["linked"] is False
-    assert [i["review_day"] for i in client.get("/api/reviews/due", headers=u).json()] == [3]  # the site still shows it
+    assert "більше немає" in bot.answers[-1]
 
 
 def test_webhook_registered_at_public_url(bot):

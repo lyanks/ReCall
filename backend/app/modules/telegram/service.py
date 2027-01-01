@@ -1,4 +1,4 @@
-"""The Telegram bot (idea №20): link an account with a one-time code, save forwarded links, send review reminders.
+"""The Telegram bot (idea №20): link an account with a one-time code, save forwarded links.
 
 It lives inside the ReCall server: Telegram calls POST /api/telegram/webhook with every new message, so the free
 Render instance wakes only when somebody writes to the bot. Works without AI (topics come from the same
@@ -18,9 +18,8 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..library.links import link_key
-from ..library.models import ALIVE, Item
+from ..library.models import Item
 from ..library.service import find_duplicate, new_link_item
-from ..reminders.schedule import days_reached, due_items, mark_reviewed, review_day
 from .models import TelegramCode, TelegramLink, TelegramUpdate
 from .ports import BotApi, Button, ChatGone
 
@@ -30,7 +29,6 @@ CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I: the code may 
 CODE_LENGTH = 8
 CODE_TTL = timedelta(minutes=15)
 MAX_LINKS = 10           # links saved from one message
-MAX_IN_REMINDER = 8      # materials listed in one daily reminder; the rest wait for the next day
 KEEP_UPDATES = timedelta(days=3)  # Telegram gives up retrying a delivery after 24 hours
 
 _URL = TypeAdapter(HttpUrl)
@@ -43,21 +41,16 @@ T = {
     "hello_linked": "Я на зв'язку. Пересилай мені посилання на відео, статті чи PDF, і я збережу їх у ReCall.",
     "help": "Пересилай або надсилай мені посилання (YouTube, TikTok, Instagram, статті, PDF), і я збережу їх "
             "у ReCall з автоматичною темою.\n\n"
-            "Якщо в режимі підготовки ти позначиш матеріал «Повторити», я нагадаю про нього через 1, 3 і 7 днів.\n\n"
-            "/reminders — увімкнути чи вимкнути нагадування\n/stop — відключити цей чат від ReCall",
-    "linked": "Готово, акаунт ReCall підключено! Пересилай мені посилання, і вони з'являться в бібліотеці.\n\n"
-              "Матеріали з позначкою «Повторити» я нагадуватиму через 1, 3 і 7 днів (вимкнути: /reminders).",
+            "/stop — відключити цей чат від ReCall",
+    "linked": "Готово, акаунт ReCall підключено! Пересилай мені посилання, і вони з'являться в бібліотеці.",
     "bad_code": "Цей код не підходить або вже минув. Отримай новий у ReCall → Налаштування → Telegram.",
     "not_linked": "Спершу підключи акаунт: ReCall → Налаштування → Telegram → «Підключити».",
     "unlinked": "Чат відключено від ReCall. Підключити знову можна в Налаштуваннях.",
-    "reminders_on": "Нагадування про повторення увімкнено 🔔",
-    "reminders_off": "Нагадування про повторення вимкнено 🔕",
     "no_link": "Не бачу посилання. Надішли або перешли повідомлення з посиланням.",
     "files": "Файли поки що додавай на сайті ReCall: перетягни файл на головну сторінку.",
     "open": "Відкрити в ReCall",
-    "open_home": "Відкрити ReCall",
-    "callback_done": "Записано: повторено ✅",
-    "callback_gone": "Цей матеріал уже видалено.",
+    # buttons on old review reminders (removed in v0.11.1) may still be pressed
+    "callback_gone": "Нагадувань про повторення більше немає. ReCall тепер лише зберігає й знаходить матеріали.",
 }
 
 
@@ -189,12 +182,6 @@ class TelegramBot:
                 db.delete(link)
                 db.commit()
             return self._say(chat_id, T["unlinked"] if link else T["not_linked"])
-        if cmd == "/reminders":
-            if not link:
-                return self._say(chat_id, T["not_linked"])
-            link.reminders = not link.reminders
-            db.commit()
-            return self._say(chat_id, T["reminders_on" if link.reminders else "reminders_off"])
         if link is None:
             if CODE_RE.fullmatch(normalize_code(text)):  # the code typed in without /start
                 return self._link(db, chat_id, text)
@@ -249,63 +236,8 @@ class TelegramBot:
             db.close()
 
     def _callback(self, db: Session, cq: dict) -> None:
-        action, _, raw_id = (cq.get("data") or "").partition(":")
-        chat_id = ((cq.get("message") or {}).get("chat") or {}).get("id") or (cq.get("from") or {}).get("id")
-        link = db.scalar(select(TelegramLink).where(TelegramLink.chat_id == chat_id))
-        item = db.get(Item, int(raw_id)) if raw_id.isdigit() else None
-        if link is None or item is None or item.owner_id != link.user_id or item.deleted_at is not None:
-            return self._answer(cq, T["callback_gone"] if link else T["not_linked"])
-        if action == "done":
-            mark_reviewed(item)
-            answer = T["callback_done"]
-        else:
-            return self._answer(cq, "")
-        db.commit()
-        self._answer(cq, answer)
-
-    # ---------- reminders (idea №19) ----------
-
-    def send_reminders(self, db: Session, now: datetime | None = None) -> dict:
-        """One message per linked user with the materials whose review day (1, 3, 7) came today.
-        A material is reminded about once per review day, so calling this twice sends nothing new."""
-        if not self.enabled:
-            return {"telegram": False, "users": 0, "items": 0}
-        now = now or datetime.now(timezone.utc)
-        self.purge(db)
-        db.commit()
-        users = items_sent = 0
-        for link in db.scalars(select(TelegramLink).where(TelegramLink.reminders.is_(True))).all():
-            todo = [i for i in due_items(db, link.user_id, now) if days_reached(i, now) > (i.review_sent or 0)]
-            if not todo:
-                continue
-            shown = todo[:MAX_IN_REMINDER]
-            lines = [f"🔁 <b>Час повторити</b> ({len(todo)}):", ""]
-            for n, item in enumerate(shown, 1):
-                title = f'<a href="{self._item_url(item)}">{_title(item, 70)}</a>' if self.public_url else _title(item, 70)
-                lines.append(f"{n}. {title} · {html.escape(item.topic if item.topic != 'Unsorted' else 'Без теми')}"
-                             f" · день {review_day(item, now)}")
-            if len(todo) > len(shown):
-                lines.append(f"…і ще {len(todo) - len(shown)} — завтра або на сайті.")
-            lines += ["", "Коли повториш, натисни ✅ з номером матеріалу."]
-            done = [Button(f"✅ {n}", callback=f"done:{i.id}") for n, i in enumerate(shown, 1)]
-            buttons = [done[k:k + 4] for k in range(0, len(done), 4)]
-            if self.public_url.startswith("https://"):
-                buttons.append([Button(T["open_home"], url=f"{self.public_url}/#/")])
-            try:
-                self.api.send(link.chat_id, "\n".join(lines), buttons)
-            except ChatGone:  # blocked the bot: forget the chat
-                db.delete(link)
-                db.commit()
-                continue
-            except Exception:
-                log.exception("reminder to user %s failed", link.user_id)
-                continue
-            for item in shown:
-                item.review_sent = days_reached(item, now)
-            db.commit()
-            users += 1
-            items_sent += len(shown)
-        return {"telegram": True, "users": users, "items": items_sent}
+        """The only buttons with a callback were on the old review reminders: answer so the spinner stops."""
+        self._answer(cq, T["callback_gone"])
 
     # ---------- helpers ----------
 
