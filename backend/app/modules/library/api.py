@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, HttpUrl, StringConstraints
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from ...db import get_db
@@ -12,8 +12,8 @@ from ..identity.api import current_user
 from ..identity.models import User
 from ..search.ports import SearchDoc
 from .service import find_duplicate, new_link_item
-from .models import (ALIVE, SOCIAL, UNDO_WINDOW, Item, content_unknown, expire_stuck, is_upload, mark_processing,
-                     purge_deleted)
+from .models import (ALIVE, SOCIAL, UNDO_WINDOW, Item, TopicShare, content_unknown, expire_stuck, is_upload,
+                     mark_processing, purge_deleted)
 
 router = APIRouter(prefix="/items", tags=["library"])
 
@@ -106,6 +106,7 @@ class TopicOut(BaseModel):
     count: int
     sources: dict[str, int]
     latest: datetime
+    shared: bool = False  # has a view-only link (idea №23)
 
 
 topics_router = APIRouter(prefix="/topics", tags=["library"])
@@ -124,6 +125,9 @@ def list_topics(user: User = Depends(current_user), db: Session = Depends(get_db
         t.count += count
         t.sources[source] = count
         t.latest = max(t.latest, latest)
+    for name in db.scalars(select(TopicShare.topic).where(TopicShare.owner_id == user.id)):
+        if name in topics:
+            topics[name].shared = True
     return sorted(topics.values(), key=lambda t: (-t.count, t.name.lower()))
 
 
@@ -146,7 +150,7 @@ class TopicChange(BaseModel):
 @topics_router.post("/rename", response_model=TopicChange)
 def rename_topic(body: TopicRename, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Rename a topic in one step. If a topic with the new name exists, the two are merged.
-    Materials keep their notes, tags and exam prep marks."""
+    Materials keep their notes and tags; a view-only link moves with the topic."""
     to = " ".join(body.to.split())
     if not to:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Empty topic name")
@@ -154,6 +158,7 @@ def rename_topic(body: TopicRename, user: User = Depends(current_user), db: Sess
     existing = db.scalars(select(Item.topic).where(Item.owner_id == user.id, ALIVE).distinct()).all()
     to = next((t for t in existing if t.lower() == to.lower() and t != body.name), to)
     moved = db.execute(update(Item).where(Item.owner_id == user.id, Item.topic == body.name).values(topic=to)).rowcount
+    _move_share(db, user.id, body.name, to)
     db.commit()
     return TopicChange(name=to, moved=moved or 0)
 
@@ -165,8 +170,50 @@ def delete_topic(body: TopicRef, user: User = Depends(current_user), db: Session
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unsorted is not a topic of its own")
     moved = db.execute(update(Item).where(Item.owner_id == user.id, Item.topic == body.name)
                        .values(topic=UNSORTED)).rowcount
+    db.execute(delete(TopicShare).where(TopicShare.owner_id == user.id, TopicShare.topic == body.name))
     db.commit()
     return TopicChange(name=UNSORTED, moved=moved or 0)
+
+
+def _move_share(db: Session, owner_id: int, old: str, new: str) -> None:
+    """A renamed topic keeps its link. Merged into a topic that has a link of its own: that one stays, and the
+    old link stops working (its materials are now behind the other link anyway)."""
+    if old == new:
+        return
+    share = db.scalar(select(TopicShare).where(TopicShare.owner_id == owner_id, TopicShare.topic == old))
+    if share is None:
+        return
+    if db.scalar(select(TopicShare.id).where(TopicShare.owner_id == owner_id, TopicShare.topic == new)):
+        db.delete(share)
+    elif new == UNSORTED:
+        db.delete(share)
+    else:
+        share.topic = new
+
+
+# ---- №15: sort out "Unsorted" one material at a time ----
+
+SORT_BATCH = 50
+
+
+class SortCard(BaseModel):
+    item: ItemOut
+    suggestions: list[str]  # up to 3 likely topics, best first
+
+
+class SortQueue(BaseModel):
+    total: int  # materials in Unsorted (the queue shows at most SORT_BATCH of them)
+    cards: list[SortCard]
+
+
+@topics_router.get("/sort", response_model=SortQueue)
+def sort_unsorted(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Materials in Unsorted, oldest first, each with the topics it most likely belongs to. No AI, no tokens."""
+    mine = (Item.owner_id == user.id, ALIVE, Item.topic == UNSORTED, Item.status != "processing")
+    total = db.scalar(select(func.count()).select_from(Item).where(*mine)) or 0
+    items = db.scalars(select(Item).where(*mine).order_by(Item.created_at, Item.id).limit(SORT_BATCH)).all()
+    picks = request.app.state.ingestion.suggest_topics(db, user.id, list(items))
+    return SortQueue(total=total, cards=[SortCard(item=to_out(i), suggestions=picks.get(i.id, [])) for i in items])
 
 
 @router.get("", response_model=list[ItemOut])

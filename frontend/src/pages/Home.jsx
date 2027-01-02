@@ -236,7 +236,7 @@ export function Home({ user, q }) {
     if (!s.url) return setShared({ state: "nolink" });
     setShared({ state: "saving" });
     api("/items", { method: "POST", body: { url: s.url, topic: null } })
-      .then((item) => { setShared({ state: "saved" }); onAddedRef.current(item); })
+      .then((item) => { setShared({ state: s.from === "bm" ? "savedBm" : "saved" }); onAddedRef.current(item); })
       .catch((err) => setShared(err.code === "duplicate" && err.data?.item
         ? { state: "duplicate", item: err.data.item } : { state: "error", msg: err.message }));
   }, []);

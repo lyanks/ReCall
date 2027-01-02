@@ -20,3 +20,17 @@ export async function api(path, { method = "GET", body, form } = {}) {
   }
   return data;
 }
+
+/** A file from the API (e.g. the library export): fetched with the sign-in token, then saved by the browser. */
+export async function download(path, fallbackName = "download") {
+  const token = await getIdToken();
+  const res = await fetch(API + path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error(`Request failed (${res.status})`);
+  const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get("content-disposition") || "")?.[1];
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name ? decodeURIComponent(name) : fallbackName });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}

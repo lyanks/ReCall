@@ -15,7 +15,7 @@ ReCall is a web app for UCU students preparing for exams. A student drops a link
 3. The card shows "processing…" for a few seconds, then gets a topic and a short AI summary.
 4. Type what you remember into **Search**, in Ukrainian or English, e.g. "how a hash table handles collisions". ReCall finds the item by meaning, not by the exact words.
 
-## What works now (v0.9)
+## What works now (v0.12)
 
 - Sign up / sign in with **Firebase Auth** (Google or email + password). We do not store passwords.
 - Add a link: the API saves it and answers `202` at once; a background job fetches the page, extracts the text and picks a topic. The UI shows "processing…" until it is done.
@@ -29,6 +29,11 @@ ReCall is a web app for UCU students preparing for exams. A student drops a link
 - **Own notes** on any material ("the key part is at 12:00", "was in the exam"), written on the card or in the edit dialog. Keyword search finds them like key phrases.
 - Exam prep mode (a review plan per topic) and the 1-3-7 day review reminders (the "Review today" block on Home and the daily Telegram message) were removed in v0.11.1: ReCall is about saving materials and finding them later by rough words, not about studying. Their data stays in the database (`items.study`, `studied_at`, `review_done`, `review_sent`, `telegram_links.reminders`), so this can be undone.
 - **Telegram bot** (optional, needs `TELEGRAM_BOT_TOKEN`): link the account in Settings with a one-time code, then forward or send links to the bot; each is saved like a pasted link and the bot answers with its topic. See [Telegram bot](#telegram-bot) for set-up.
+- **Browser button** (v0.12): Settings has a "Save to ReCall" bookmarklet. Drag it to the bookmarks bar; clicked on any page it opens `/share?url=…&title=…&from=bm`, the same address the phone's Share menu uses, so the page is saved with an automatic topic (also after signing in). No extension and no store listing.
+- **Filters and order inside a topic** (v0.12): source chips (YouTube, PDF, …), "with a note", and newest / oldest / by title / by source. They live in the address (`#/library/<topic>?src=youtube&note=1&sort=old`), so Back and reload keep them.
+- **Sort out "Unsorted" one by one** (v0.12, `#/sort`): each material comes with up to 3 likely topics (the same learned word scores as the automatic topic, no AI, no tokens); one press (or keys 1–3) files it and shows the next, with Undo.
+- **Share a topic with a view-only link** (v0.12): off until the owner turns it on for a topic, switched off again in one click (the old link then stays dead). The public page `#/s/<token>` needs no account and shows titles, links, summaries and key phrases, never personal notes. Renaming a topic keeps its link; deleting the topic or the account switches it off.
+- **Export and account deletion** (v0.12): Settings → "My data" downloads one ZIP (`recall.json` with every material, topic, tag, note, summary and the extracted text; `bookmarks.html` for importing into a browser; `files/` with uploads). "Delete account" needs the typed word and a fresh sign-in, then removes every row of the account (materials, files, shared links, Telegram link, events) and the Firebase sign-in. There is no undo.
 - Usage events (sign-up, sign-in, add, search) for the validation metrics in the feedback report.
 
 Planned next: AI summary or self-check questions per topic.

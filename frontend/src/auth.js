@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import {
   getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider,
   signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut as fbSignOut,
-  verifyBeforeUpdateEmail,
+  verifyBeforeUpdateEmail, reauthenticateWithPopup, reauthenticateWithCredential, EmailAuthProvider, deleteUser,
 } from "firebase/auth";
 
 const cfg = {
@@ -97,4 +97,26 @@ export async function signUpLogin(login, password, name) {
 export async function signOut() {
   if (DEV_MODE) return setDevUser(null);
   await fbSignOut(auth);
+}
+
+/** How the account signs in, for the "delete account" check: "google" (popup) or "password". */
+export function signInKind() {
+  if (DEV_MODE) return "dev";
+  return auth.currentUser?.providerData?.some((p) => p.providerId === "google.com") ? "google" : "password";
+}
+
+/** Deleting an account needs a fresh sign-in (Firebase rule). Ask for it again right before the delete. */
+export async function confirmIdentity(password) {
+  if (DEV_MODE) return;
+  const user = auth.currentUser;
+  try {
+    if (signInKind() === "google") await reauthenticateWithPopup(user, new GoogleAuthProvider());
+    else await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+  } catch (e) { throw nice(e); }
+}
+
+/** Remove the sign-in itself (after the server has deleted the data). Signs out in any case. */
+export async function deleteSignIn() {
+  if (DEV_MODE) return setDevUser(null);
+  try { await deleteUser(auth.currentUser); } catch { await fbSignOut(auth).catch(() => {}); }
 }

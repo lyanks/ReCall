@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from . import config
 from .db import SessionLocal
 from .modules.ai.adapters import ClaudeClient, NoLLM
+from .modules.account import api as account_api
 from .modules.analytics import api as analytics_api
 from .modules.files import api as files_api
 from .modules.files.adapters import PostgresFileStore
@@ -18,6 +19,7 @@ from .modules.ingestion.adapters import DEFAULT_EXTRACTORS, KeywordTopicClassifi
 from .modules.ingestion.service import IngestionService
 from .modules.ingestion.topics import LearnedTopicClassifier
 from .modules.library import api as library_api
+from .modules.library import sharing as sharing_api
 from .modules.telegram import api as telegram_api
 from .modules.telegram.adapters import TelegramBotApi
 from .modules.telegram.service import TelegramBot
@@ -27,7 +29,7 @@ from .platform.tasks import InlineTaskQueue, ThreadTaskQueue
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="ReCall API", version="0.11.1", docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app = FastAPI(title="ReCall API", version="0.12.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
     # ---- wire adapters to ports ----
     app.state.auth = (DevAuthVerifier() if config.AUTH_PROVIDER == "dev"
@@ -61,10 +63,12 @@ def create_app() -> FastAPI:
     def health():
         return {"status": "ok", "ai": app.state.llm.enabled}
 
+    app.include_router(account_api.router, prefix="/api")  # /me/export, /me/delete
     app.include_router(identity_api.router, prefix="/api")
     app.include_router(files_api.router, prefix="/api")  # before /items/{id}
     app.include_router(library_api.router, prefix="/api")
     app.include_router(library_api.topics_router, prefix="/api")
+    app.include_router(sharing_api.router, prefix="/api")
     app.include_router(telegram_api.router, prefix="/api")
     app.include_router(analytics_api.router, prefix="/api")
 

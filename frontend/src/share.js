@@ -20,7 +20,8 @@ export function captureShare(loc = window.location) {
   if (loc.pathname.replace(/\/+$/, "") !== "/share") return;
   const p = new URLSearchParams(loc.search);
   const shared = { url: p.get("url") || "", text: p.get("text") || "", title: p.get("title") || "" };
-  sessionStorage.setItem(KEY, JSON.stringify({ url: extractUrl(shared), text: shared.text || shared.title }));
+  // from=bm: the browser button from Settings (idea №22), not the phone's Share menu
+  sessionStorage.setItem(KEY, JSON.stringify({ url: extractUrl(shared), text: shared.text || shared.title, from: p.get("from") || "" }));
   window.history.replaceState(null, "", "/#/");
 }
 
