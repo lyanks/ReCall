@@ -2,6 +2,7 @@
 Runs as a background job."""
 
 import logging
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, or_, select
@@ -81,13 +82,40 @@ class IngestionService:
 
     def examples(self, db: Session, item: Item) -> list[TopicExample]:
         """What the user has already filed, for the automatic topic to learn from."""
+        return self.owner_examples(db, item.owner_id, exclude_id=item.id)
+
+    def owner_examples(self, db: Session, owner_id: int, exclude_id: int | None = None) -> list[TopicExample]:
         rows = db.execute(
             select(Item.topic, Item.title, Item.tags, Item.note, Item.keywords, func.substr(Item.text, 1, TEXT_CHARS))
-            .where(Item.owner_id == item.owner_id, Item.id != item.id, ALIVE, Item.topic != UNSORTED,
+            .where(Item.owner_id == owner_id, Item.id != (exclude_id or -1), ALIVE, Item.topic != UNSORTED,
                    Item.status == "ready")
             .order_by(Item.created_at.desc(), Item.id.desc()).limit(LEARN_FROM)).all()
         return [TopicExample(topic, " ".join([title or "", " ".join(tags or []), note or "", keywords or "", text or ""]))
                 for topic, title, tags, note, keywords, text in rows]
+
+    def suggest_topics(self, db: Session, owner_id: int, items: list[Item], n: int = 3) -> dict[int, list[str]]:
+        """Up to n likely topics for each item, best first (idea №15, sorting out "Unsorted" one by one).
+
+        The same learned scores as the automatic topic, but without its "only when sure" margin: here the person
+        picks, so a close second is worth a button. Topics the words don't point to are filled in with the user's
+        biggest topics, so there is always something to press."""
+        examples = self.owner_examples(db, owner_id)
+        biggest = [t for t, _ in Counter(ex.topic for ex in examples).most_common()]
+        scores = getattr(self.classifier, "scores", None)
+        result = {}
+        for item in items:
+            words = " ".join([" ".join(item.tags or []), item.note or "", item.keywords or "", item.summary or "",
+                              (item.text or "")[:TEXT_CHARS]])
+            picks: list[str] = []
+            if scores:
+                ranked = sorted(scores(item.title or "", words, examples).items(), key=lambda kv: (-kv[1], kv[0]))
+                picks = [t for t, score in ranked if score > 0.5]
+            rule = self.classifier.classify(item.title or "", words) if not examples else ""
+            for t in ([rule] if rule and rule != UNSORTED else []) + biggest:
+                if t not in picks:
+                    picks.append(t)
+            result[item.id] = picks[:n]
+        return result
 
     def _extract(self, item: Item) -> Extracted:
         if not is_upload(item):

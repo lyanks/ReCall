@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, delete, select, update
+from sqlalchemy import (JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, delete, select,
+                        update)
 from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -109,3 +110,17 @@ def content_unknown(item: "Item") -> bool:
         return False
     words = [w for w in (item.text or "").lower().replace("#", " ").split() if w not in _FILLER and len(w) > 2]
     return len(words) < 4
+
+
+class TopicShare(Base):
+    """A view-only link to one of the user's topics (idea №23). Off until the owner creates it; deleting the row
+    switches the link off for good (a new link gets a new token). Personal notes are never shown through it."""
+
+    __tablename__ = "topic_shares"
+    __table_args__ = (UniqueConstraint("owner_id", "topic"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    topic: Mapped[str] = mapped_column(String(120))
+    token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

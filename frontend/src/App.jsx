@@ -8,6 +8,8 @@ import { Landing } from "./pages/Landing.jsx";
 import { Library } from "./pages/Library.jsx";
 import { Profile } from "./pages/Profile.jsx";
 import { Settings } from "./pages/Settings.jsx";
+import { SharedTopic } from "./pages/SharedTopic.jsx";
+import { SortUnsorted } from "./pages/SortUnsorted.jsx";
 import { I18nProvider, LanguageSwitch, useT } from "./i18n.jsx";
 import { applyTheme, loadPrefs } from "./prefs.js";
 import { go, parseRoute, useRoute } from "./router.js";
@@ -97,16 +99,17 @@ function Shell({ user, setUser }) {
   let page;
   if (path === "/library") page = <Library q={q} />;
   else if (path.startsWith("/library/")) {
-    page = <Library key={path} topic={decodeURIComponent(path.slice(9))} />;
+    page = <Library key={path} topic={decodeURIComponent(path.slice(9))} params={params} />;
   }
   else if (/^\/item\/\d+$/.test(path)) page = <ItemPage key={path} id={path.slice(6)} />;
+  else if (path === "/sort") page = <SortUnsorted />;
   else if (path === "/profile") page = <Profile user={user} />;
   else if (path === "/settings") page = <Settings user={user} onUserChanged={setUser} onSignOut={signOut} />;
   else page = <Home user={user} q={q} />;
 
   return (
     <>
-      <Nav appName={APP_NAME} route={path.startsWith("/library") || path.startsWith("/item/") ? "/library"
+      <Nav appName={APP_NAME} route={path.startsWith("/library") || path.startsWith("/item/") || path === "/sort" ? "/library"
         : ["/profile", "/settings"].includes(path) ? path : "/"} onSignOut={signOut} />
       <main className="page">{page}</main>
       <Toaster />
@@ -140,6 +143,8 @@ function Root() {
   useEffect(() => { if (user && AUTH_ROUTES.includes(route)) go("/"); }, [user, route]);
 
   if (user === undefined) return null;
+  // a shared topic (#/s/<token>) opens for everyone, signed in or not
+  if (route.startsWith("/s/")) return <SharedTopic key={route} token={route.slice(3).split("?")[0]} user={user} />;
   // Signed-out visitors see the landing page; its buttons open the sign-in / sign-up form.
   if (!user) {
     if (AUTH_ROUTES.includes(route)) return <AuthForm key={route} initialMode={route.slice(1)} />;

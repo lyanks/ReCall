@@ -1,6 +1,9 @@
-import { accountLabel } from "../auth.js";
-import { useCallback, useEffect, useState } from "react";
-import { api } from "../api.js";
+import { accountLabel, confirmIdentity, deleteSignIn, signInKind } from "../auth.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, download } from "../api.js";
+import { Dialog } from "../components/Dialog.jsx";
+import { Icon } from "../components/Icons.jsx";
+import { showToast } from "../toast.jsx";
 import { LanguageSwitch, useT } from "../i18n.jsx";
 import { loadPrefs, savePrefs } from "../prefs.js";
 import { isInstalled, isIOS, useInstall } from "../share.js";
@@ -68,6 +71,8 @@ export function Settings({ user, onUserChanged, onSignOut }) {
         </label>
       </div>
 
+      <BrowserButton />
+
       <ShareFromPhone />
 
       <TelegramBot />
@@ -77,7 +82,147 @@ export function Settings({ user, onUserChanged, onSignOut }) {
         <p className="muted">{accountLabel(user)}</p>
         <button onClick={onSignOut}>{t("settings.signout")}</button>
       </div>
+
+      <MyData />
+
+      <DeleteAccount user={user} />
     </>
+  );
+}
+
+/** The bookmarklet (idea №22): a bookmark that saves the open page to ReCall. No extension, no store listing.
+ *  It opens /share?url=…&title=…, the same address the phone's Share menu uses (share.js), so the link is saved
+ *  with an automatic topic, also after signing in. */
+export function bookmarkletCode(origin = window.location.origin) {
+  return `javascript:(()=>{window.open('${origin}/share?url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title)+'&from=bm','_blank')})()`;
+}
+
+function BrowserButton() {
+  const t = useT();
+  const ref = useRef(null);
+  const [copied, setCopied] = useState(false);
+  const code = bookmarkletCode();
+  // set outside React: React warns about javascript: links it renders itself
+  useEffect(() => { ref.current?.setAttribute("href", code); }, [code]);
+  async function copy() {
+    try { await navigator.clipboard.writeText(code); setCopied(true); } catch { setCopied(false); }
+  }
+  return (
+    <div className="card settings-block">
+      <h2 className="tight">{t("settings.bm")}</h2>
+      <p className="muted">{t("settings.bm.intro")}</p>
+      <div className="bm-row">
+        <a ref={ref} className="btn primary bookmarklet" onClick={(e) => { e.preventDefault(); showBmHint(t); }}
+          draggable="true" title={t("settings.bm.drag")}>
+          <Icon name="bookmark" size={16} />{t("settings.bm.name")}
+        </a>
+        <span className="muted small">{t("settings.bm.drag")}</span>
+      </div>
+      <details className="bm-more">
+        <summary>{t("settings.bm.manual")}</summary>
+        <ol className="muted small">
+          <li>{t("settings.bm.m1")}</li>
+          <li>{t("settings.bm.m2", { name: t("settings.bm.name") })}</li>
+          <li>{t("settings.bm.m3")}</li>
+        </ol>
+        <div className="row">
+          <input readOnly value={code} onFocus={(e) => e.target.select()} aria-label={t("settings.bm.code")} />
+          <button onClick={copy}><Icon name="copy" size={16} />{copied ? t("share.copied") : t("share.copy")}</button>
+        </div>
+        <p className="muted small">{t("settings.bm.phone")}</p>
+      </details>
+    </div>
+  );
+}
+
+// a click here (instead of a drag) would only open the bookmarklet on ReCall itself
+const showBmHint = (t) => showToast({ text: t("settings.bm.clickHint"), ms: 6000 });
+
+/** Download everything (idea №24): one ZIP with recall.json, bookmarks.html and the uploaded files. */
+function MyData() {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function run() {
+    setBusy(true);
+    setError("");
+    try { await download("/me/export", "recall-export.zip"); } catch (err) { setError(err.message); } finally { setBusy(false); }
+  }
+  return (
+    <div className="card settings-block">
+      <h2 className="tight">{t("settings.export")}</h2>
+      <p className="muted">{t("settings.export.intro")}</p>
+      <button onClick={run} disabled={busy}><Icon name="download" size={16} />{busy ? t("settings.export.busy") : t("settings.export.button")}</button>
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+const DELETE_WORD = { uk: "ВИДАЛИТИ", en: "DELETE" };
+
+/** Delete the account for good (idea №24). Typed word + a fresh sign-in; there is no undo. */
+function DeleteAccount({ user }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [word, setWord] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const kind = signInKind();
+  const need = DELETE_WORD[t.lang] || DELETE_WORD.uk;
+  const ready = word.trim().toUpperCase() === need && (kind !== "password" || password);
+
+  const close = () => { if (!busy) { setOpen(false); setWord(""); setPassword(""); setError(""); } };
+  async function remove(e) {
+    e.preventDefault();
+    if (!ready) return;
+    setBusy(true);
+    setError("");
+    try {
+      await confirmIdentity(password); // before anything is deleted: a wrong password deletes nothing
+      await api("/me/delete", { method: "POST", body: { confirm: "DELETE" } });
+      sessionStorage.clear();
+      await deleteSignIn(); // signs out; the app shows the landing page
+      window.location.hash = "#/";
+    } catch (err) {
+      setError(err.code && t(err.code) !== err.code ? t(err.code) : err.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card settings-block danger-zone">
+      <h2 className="tight">{t("settings.delete")}</h2>
+      <p className="muted">{t("settings.delete.intro")}</p>
+      <button className="danger" onClick={() => setOpen(true)}><Icon name="trash" size={16} />{t("settings.delete.button")}</button>
+      {open && (
+        <Dialog title={t("settings.delete.title")} onClose={close}>
+          <form onSubmit={remove} className="delete-form">
+            <p>{t("settings.delete.what", { account: accountLabel(user) })}</p>
+            <ul className="muted small">
+              <li>{t("settings.delete.l1")}</li>
+              <li>{t("settings.delete.l2")}</li>
+              <li>{t("settings.delete.l3")}</li>
+            </ul>
+            <p className="warn-box small">{t("settings.delete.export")}</p>
+            <label className="field">{t("settings.delete.type", { word: need })}
+              <input autoFocus value={word} onChange={(e) => setWord(e.target.value)} autoComplete="off" spellCheck={false} />
+            </label>
+            {kind === "password" && (
+              <label className="field">{t("settings.delete.password")}
+                <input type="password" value={password} autoComplete="current-password" onChange={(e) => setPassword(e.target.value)} />
+              </label>
+            )}
+            {kind === "google" && <p className="muted small">{t("settings.delete.google")}</p>}
+            {error && <p className="error">{error}</p>}
+            <div className="dialog-actions">
+              <button type="button" onClick={close} disabled={busy}>{t("common.cancel")}</button>
+              <button className="danger" disabled={!ready || busy}>{busy ? t("common.wait") : t("settings.delete.confirm")}</button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </div>
   );
 }
 
